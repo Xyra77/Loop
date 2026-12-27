@@ -1,5 +1,4 @@
-// Library/net.lp — wrapper level tinggi di atas builtin rendah (sambung, tlsSambung,
-// kirim, terima, tutupKoneksi, ambil, telusuri). Builtin rendah TIDAK diubah.
+// Library/net.lp: HTTP dan TCP yang mudah dipakai di atas fungsi jaringan bawaan. Pakai dengan: pakai net
 
 fungsi bukaKoneksi(host, port) {
     kembali sambung(host, port)
