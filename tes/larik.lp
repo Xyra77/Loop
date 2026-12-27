@@ -1,4 +1,4 @@
-// tes/larik.lp — tes semua fungsi builtin kategori larik (array)
+// Semua fungsi bawaan larik
 // Jalankan: ./loop tes/larik.lp
 
 fungsi genap(x) {

@@ -1,4 +1,4 @@
-// tes/matematika.lp — tes semua fungsi builtin kategori matematika & bitwise
+// Semua fungsi bawaan matematika dan operasi bit
 // Jalankan: ./loop tes/matematika.lp
 
 cetak "▸ Matematika: pembulatan"

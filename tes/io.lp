@@ -1,4 +1,4 @@
-// tes/io.lp — tes semua fungsi builtin kategori IO
+// Semua fungsi bawaan untuk masukan, keluaran, dan berkas
 // Jalankan: ./loop tes/io.lp
 
 cetak "▸ IO: cetak & variasi tulis"
@@ -25,7 +25,7 @@ cetak "▸ IO: tulisFile (keyword statement, tulis teks ke path literal)"
 tulisFile("/tmp/tes_loop_io2.txt", "ditulis lewat tulisFile (keyword)\n")
 cetak bacaFileTeks("/tmp/tes_loop_io2.txt")
 
-cetak "▸ IO: bacaFile (keyword statement) — BUKAN pembaca teks, tapi MENJALANKAN file .lp lain!"
+cetak "▸ IO: bacaFile (keyword statement) BUKAN pembaca teks, tapi MENJALANKAN file .lp lain!"
 tulisFileTeks("/tmp/tes_loop_dijalankan.lp", "cetak \"halo dari file yang dijalankan lewat bacaFile()\"")
 bacaFile("/tmp/tes_loop_dijalankan.lp")
 
@@ -43,14 +43,14 @@ cetak "selesai tidur"
 
 cetak "▸ IO: jalankan (keyword) & eksekusi() (fungsi)"
 cetak "CATATAN: keyword 'jalankan' di parser ternyata cuma ALIAS dari 'cetak' (cuma nge-print,"
-cetak "TIDAK menjalankan shell command) — beda dari nama fungsinya sendiri. Yang benar-benar"
+cetak "TIDAK menjalankan shell command) beda dari nama fungsinya sendiri. Yang benar-benar"
 cetak "menjalankan shell command adalah fungsi eksekusi() di bawah ini:"
 jalankan "ini cuma diprint doang, bukan dieksekusi ke shell"
 milik kode = eksekusi("echo dari eksekusi-fungsi > /tmp/tes_loop_eksekusi.txt")
 cetak "eksekusi() exit code: " + keTeks(kode)
 cetak bacaFileTeks("/tmp/tes_loop_eksekusi.txt")
 
-cetak "▸ IO: masukan() — SKIP otomatis (butuh input interaktif)"
+cetak "▸ IO: masukan() SKIP otomatis (butuh input interaktif)"
 cetak "Coba manual: milik nama = masukan(\"Nama? \")"
 
 cetak "▸ SEMUA TES IO SELESAI"

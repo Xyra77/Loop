@@ -1,4 +1,4 @@
-// tes/sistem.lp — tes semua fungsi builtin kategori meta/sistem
+// Semua fungsi bawaan sistem: waktu, tipe, lingkungan, dan perintah
 // Jalankan: ./loop tes/sistem.lp
 // CATATAN: _sistemKeluar() SENGAJA tidak dites di sini karena akan menghentikan
 // proses interpreter itu sendiri (exit()). Coba manual kalau perlu:
