@@ -15,7 +15,31 @@ Self-hosted compiler, native executables, no runtime.
 
 # About Loop
 
-Loop is a programming language with Indonesian keywords. Its compiler, `loopc`, is written in Loop itself and turns `.lp` files directly into native x86-64 Linux programs. It is built for system automation, command line tools, networking and cryptography, backend services, and machine learning, with large models as the direction it is growing in.
+Loop is a programming language with Indonesian keywords. Its compiler, `loopc`, is written in Loop itself and turns `.lp` files directly into native x86-64 Linux programs. It is built for system automation, command line tools, networking and cryptography, backend services, and machine learning, and it is designed to grow into the quantum computing era.
+
+---
+
+# Why Loop Was Made
+
+Loop is built for a future where quantum computers are part of everyday computing. When that day comes, much of today's cryptography breaks, and software has to work across ordinary processors and quantum hardware at the same time. Loop is the in-house language of [Xyra Company](https://github.com/Xyra-Company), made by its Core & Logic Team so that every division has one powerful language it owns completely, from the compiler down to the machine code, and can grow into that future instead of being replaced by it. It is written with Indonesian keywords so the team can read and write it in its own language.
+
+| Stage | Goal |
+|---|---|
+| Today | The foundation: a self-hosted compiler with its own assembler, native speed, memory safety, a kernel enforced sandbox, and verified TLS 1.3 |
+| Next | Post-quantum cryptography: ML-KEM key exchange and ML-DSA signatures (the NIST standards) in the TLS stack and the `sandi` module, replacing the elliptic curves that quantum computers will be able to break |
+| Next | Large scale machine learning, training and running big models natively in Loop |
+| Later | Quantum circuit simulation in the standard library, for writing and testing quantum algorithms on ordinary machines |
+| Future | Compiling Loop programs for quantum hardware alongside x86-64, so classical and quantum code live in one language |
+
+What already exists serves each division of Xyra Company:
+
+| Team | What Loop gives it |
+|---|---|
+| Core & Logic Team (R&D, compiler) | A self-hosted compiler and its own assembler, so the whole toolchain is owned and understood in house |
+| Blue Team (infrastructure hardening) | Small static monitoring and response tools with no runtime to install, verified TLS, and a kernel enforced sandbox for running untrusted programs |
+| Red Team (offensive operations) | Low level access through `mentah`, `asm`, system calls, and C libraries, plus TCP, TLS, and HTTP for building realistic attack simulations |
+| Counter-Measure Team (active defense) | Fast native programs, parallel tasks without data races, and a built in HTTP and HTTPS server for defensive services |
+| Synthetix Intel Team (AI and OSINT) | HTTP, JSON, CSV, and a database for collecting and processing data, and machine learning in the language, heading toward large models |
 
 ---
 
@@ -34,7 +58,7 @@ Loop is a programming language with Indonesian keywords. Its compiler, `loopc`, 
 | Sandbox built in | `loopc --kotak` runs a program under a kernel enforced seccomp filter, so it cannot start other programs, open connections, or write files. |
 | Secure networking out of the box | TLS 1.3 with mandatory certificate verification and revocation checks, AES-GCM on AES-NI, and constant time ECDSA and P-256. |
 | Machine learning in the language | Regression, nearest neighbours, k-means, and neural networks ship in the `ml` module, with vectors and matrices in `matematika`. Heavy math can drop to SIMD assembly inside `mentah`, and the work is heading toward training and running large models natively. |
-| Batteries included | JSON, CSV, HTTP client and server, database, templates, archives, CLI, terminal UI, statistics, and testing all ship with the language. |
+| Complete standard library | JSON, CSV, HTTP client and server, database, templates, archives, CLI, terminal UI, statistics, and testing all ship with the language. |
 | Indonesian syntax | `jika`, `selama`, `fungsi`, `kembali`: code reads naturally for Indonesian speakers while staying close to familiar languages. |
 
 ---
