@@ -26,7 +26,7 @@ Loop is built for a future where quantum computers are part of everyday computin
 | Stage | Goal |
 |---|---|
 | Today | The foundation: a self-hosted compiler with its own assembler, native speed, memory safety, a kernel enforced sandbox, and verified TLS 1.3 |
-| Next | Post-quantum cryptography: ML-KEM key exchange and ML-DSA signatures (the NIST standards) in the TLS stack and the `sandi` module, replacing the elliptic curves that quantum computers will be able to break |
+| Next | Post-quantum cryptography: ML-KEM key exchange and ML-DSA signatures (the NIST standards) in the TLS stack and the `sandi` module, replacing the elliptic curves that quantum computers will be able to break. The groundwork is already running in [Xueue](https://github.com/Xyra77/Xueue), Xyra's experimental post-quantum cryptography with hybrid X25519 + ML-KEM-768 and hash-based signatures |
 | Next | Large scale machine learning, training and running big models natively in Loop |
 | Later | Quantum circuit simulation in the standard library, for writing and testing quantum algorithms on ordinary machines |
 | Future | Compiling Loop programs for quantum hardware alongside x86-64, so classical and quantum code live in one language |
