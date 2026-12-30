@@ -1,0 +1,12 @@
+# hasil build
+seed/build/
+seed/loopc
+seed/loop
+*.o
+# salinan cadangan
+*.bak
+*.bak-*
+# model hasil unduhan atau hasil belajar
+*.gguf
+*.gguf.sebagian
+*.model

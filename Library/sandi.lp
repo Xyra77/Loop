@@ -1,4 +1,4 @@
-// Library/sandi.lp: hash, HMAC, base64, angka acak aman, dan hash password. Pakai dengan: pakai sandi
+// Library/sandi.lp: hash SHA-2/SHA-3, HMAC, base64, hash password, ML-KEM-768. Pakai dengan: pakai sandi
 //
 // data boleh berupa teks atau larik byte (0..255). Hasil hash berupa teks heksadesimal.
 // Untuk password selalu pakai sandiHashKata(), bukan sandiSha256(): hash biasa terlalu cepat ditebak.
@@ -713,4 +713,614 @@ fungsi sandiCocokKata(kata, hash) {
     // hash dari basis data bisa diubah orang: 999 juta putaran membuat server sibuk menit-an
     jika teksAngka(b[1]) < 1000 atau teksAngka(b[1]) > 100000000 maka lempar("sandiCocokKata(): jumlah putaran di luar 1000 sampai 100 juta") akhir
     kembali sandiSama(_sandiPbkdf2(kata, sandiDariBase64Byte(b[2]), teksAngka(b[1])), b[3])
+}
+
+// SHA-3 dan SHAKE (FIPS 202)
+
+// tabel konstanta ronde dan rotasi Keccak, diisi sekali
+angka64 _sandiRC = 0
+angka64 _sandiRot = 0
+
+tak_aman fungsi _sandiKeccakSiapkan() {
+    jika _sandiRC != 0 maka kembali 0 akhir
+    penunjuk<angka64> rc = alokasi(192)
+    rc[0] = 0x1 rc[1] = 0x8082 rc[2] = 0x800000000000808a rc[3] = 0x8000000080008000
+    rc[4] = 0x808b rc[5] = 0x80000001 rc[6] = 0x8000000080008081 rc[7] = 0x8000000000008009
+    rc[8] = 0x8a rc[9] = 0x88 rc[10] = 0x80008009 rc[11] = 0x8000000a
+    rc[12] = 0x8000808b rc[13] = 0x800000000000008b rc[14] = 0x8000000000008089 rc[15] = 0x8000000000008003
+    rc[16] = 0x8000000000008002 rc[17] = 0x8000000000000080 rc[18] = 0x800a rc[19] = 0x800000008000000a
+    rc[20] = 0x8000000080008081 rc[21] = 0x8000000000008080 rc[22] = 0x80000001 rc[23] = 0x8000000080008008
+    // rotasi per lajur, urutan x + 5y
+    penunjuk<angka64> r = alokasi(200)
+    r[0] = 0 r[1] = 1 r[2] = 62 r[3] = 28 r[4] = 27
+    r[5] = 36 r[6] = 44 r[7] = 6 r[8] = 55 r[9] = 20
+    r[10] = 3 r[11] = 10 r[12] = 43 r[13] = 25 r[14] = 39
+    r[15] = 41 r[16] = 45 r[17] = 15 r[18] = 21 r[19] = 8
+    r[20] = 18 r[21] = 2 r[22] = 61 r[23] = 56 r[24] = 14
+    _sandiRC = alamat(rc)
+    _sandiRot = alamat(r)
+    kembali 0
+}
+
+tak_aman fungsi _sandiRotKiri(angka64 x, angka64 n) -> angka64 {
+    jika n == 0 maka kembali x akhir
+    kembali bitOR(bitKiri(x, n), bitAND(bitKanan(x, 64 - n), bitKiri(1, n) - 1))
+}
+
+// Keccak-f[1600] pada 25 lajur a; t = ruang kerja 30 lajur
+tak_aman fungsi _sandiKeccakF(penunjuk<angka64> a, penunjuk<angka64> t) {
+    penunjuk<angka64> rc = _sandiRC
+    penunjuk<angka64> rot = _sandiRot
+    penunjuk<angka64> c = t + 25
+    angka64 ronde = 0
+    angka64 x = 0
+    angka64 y = 0
+    angka64 i = 0
+    selama ronde < 24 {
+        // theta
+        x = 0
+        selama x < 5 {
+            c[x] = bitXOR(bitXOR(bitXOR(a[x], a[x + 5]), bitXOR(a[x + 10], a[x + 15])), a[x + 20])
+            x += 1
+        }
+        x = 0
+        selama x < 5 {
+            angka64 d = bitXOR(c[(x + 4) % 5], _sandiRotKiri(c[(x + 1) % 5], 1))
+            y = 0
+            selama y < 25 {
+                a[x + y] = bitXOR(a[x + y], d)
+                y += 5
+            }
+            x += 1
+        }
+        // rho dan pi: B[y, 2x+3y] = rot(A[x, y])
+        y = 0
+        selama y < 5 {
+            x = 0
+            selama x < 5 {
+                i = x + 5 * y
+                t[y + 5 * ((2 * x + 3 * y) % 5)] = _sandiRotKiri(a[i], rot[i])
+                x += 1
+            }
+            y += 1
+        }
+        // chi
+        y = 0
+        selama y < 25 {
+            x = 0
+            selama x < 5 {
+                a[x + y] = bitXOR(t[x + y], bitAND(bitNOT(t[(x + 1) % 5 + y]), t[(x + 2) % 5 + y]))
+                x += 1
+            }
+            y += 5
+        }
+        // iota
+        a[0] = bitXOR(a[0], rc[ronde])
+        ronde += 1
+    }
+    kembali 0
+}
+
+// spons Keccak: serap n byte p dengan laju dan akhiran (0x06 SHA-3, 0x1f SHAKE), peras m byte ke keluar_
+tak_aman fungsi _sandiSpons(penunjuk<angka8> p, angka64 n, angka64 laju, angka64 akhiran, penunjuk<angka8> keluar_, angka64 m) {
+    _sandiKeccakSiapkan()
+    penunjuk<angka64> a = alokasi(440)
+    penunjuk<angka64> t = a + 25
+    penunjuk<angka8> s = alamat(a)
+    angka64 i = 0
+    selama i < 200 {
+        s[i] = 0
+        i += 1
+    }
+    angka64 j = 0
+    selama n - j >= laju {
+        i = 0
+        selama i < laju {
+            s[i] = bitXOR(s[i], p[j + i])
+            i += 1
+        }
+        _sandiKeccakF(a, t)
+        j += laju
+    }
+    i = 0
+    selama j < n {
+        s[i] = bitXOR(s[i], p[j])
+        i += 1
+        j += 1
+    }
+    s[i] = bitXOR(s[i], akhiran)
+    s[laju - 1] = bitXOR(s[laju - 1], 128)
+    _sandiKeccakF(a, t)
+    j = 0
+    selama j < m {
+        i = 0
+        selama i < laju dan j < m {
+            keluar_[j] = s[i]
+            i += 1
+            j += 1
+        }
+        jika j < m maka _sandiKeccakF(a, t) akhir
+    }
+    bebas(a)
+    kembali 0
+}
+
+fungsi _sandiKeccak(data, laju, akhiran, m) {
+    // data teks atau larik byte, hasil larik m byte
+    mentah {
+        penunjuk<angka8> p = _sandiData(data)
+        penunjuk<angka8> h = alokasi(m + 1)
+        _sandiSpons(p, _sandiN, laju, akhiran, h, m)
+        larik hasil = bungkusLarik(h, m)
+        bebas(p)
+        bebas(h)
+        kembali hasil
+    }
+}
+
+fungsi _sandiHeksLarik(b) {
+    teks digit = "0123456789abcdef"
+    larik bagian = []
+    untuk x dalam b { bagian = _dorong(bagian, karakter(digit, lantai(x / 16)) + karakter(digit, x % 16)) }
+    kembali gabungTeks(bagian, "")
+}
+
+fungsi sandiSha3(data, bit_) {
+    // SHA3-256 (bawaan), SHA3-384, atau SHA3-512 sebagai teks heksadesimal
+    jika bit_ == kosong maka bit_ = 256 akhir
+    jika bit_ != 256 dan bit_ != 384 dan bit_ != 512 maka lempar("sandiSha3(): bit harus 256, 384, atau 512") akhir
+    kembali _sandiHeksLarik(_sandiKeccak(data, 200 - bit_ / 4, 6, bit_ / 8))
+}
+
+fungsi sandiShake(data, jenis, n) {
+    // SHAKE128 atau SHAKE256: keluaran n byte sebagai larik byte
+    jika jenis != 128 dan jenis != 256 maka lempar("sandiShake(): jenis harus 128 atau 256") akhir
+    _sandiCekJumlah(n, "sandiShake()")
+    kembali _sandiKeccak(data, 200 - jenis / 4, 31, n)
+}
+
+// ML-KEM-768 (FIPS 203)
+//
+// Pertukaran kunci pasca-quantum. Penerima membuat pasangan kunci; pengirim "membungkus" rahasia 32 byte untuk
+// kunci publik itu; hanya pemilik kunci rahasia yang bisa "membuka" bungkusnya. Semua kunci dan bungkus berupa larik byte.
+//   milik k = sandiMlkemKunci()           // [publik 1184 byte, rahasia 2400 byte]
+//   milik b = sandiMlkemBungkus(k[0])     // [rahasia bersama 32 byte, bungkus 1088 byte]
+//   larik r = sandiMlkemBuka(k[1], b[1])  // sama dengan b[0]
+
+angka _MLKEM_Q = 3329
+larik _mlkemZeta = []
+larik _mlkemGamma = []
+
+// Aritmetika mod q tanpa instruksi bagi dan tanpa cabang yang bergantung pada nilai rahasia: lama instruksi
+// bagi bisa bergantung pada isinya dan membocorkan kunci lewat waktu (celah KyberSlash, 2024). Barrett:
+// floor(x / q) ditaksir dengan x * floor(2^40 / q) >> 40 (paling kurang 1), lalu dibetulkan tanpa cabang.
+// Berlaku untuk 0 <= x < 2^31.
+fungsi _mlkemRed(x) {
+    angka r = x - bitKanan(x * 330282856, 40) * 3329 - 3329
+    kembali r + bitAND(bitKanan(r, 30), 3329)
+}
+
+fungsi _mlkemBagiQ(x) {
+    angka t = bitKanan(x * 330282856, 40)
+    kembali t + 1 + bitKanan(x - t * 3329 - 3329, 30)
+}
+
+// x - q bila x >= q, untuk 0 <= x < 2q
+fungsi _mlkemKurangQ(x) {
+    angka r = x - 3329
+    kembali r + bitAND(bitKanan(r, 30), 3329)
+}
+
+fungsi _mlkemSiapkan() {
+    jika panjang(_mlkemZeta) > 0 maka kembali 0 akhir
+    // zeta[i] = 17^BitRev7(i), gamma[i] = 17^(2*BitRev7(i)+1), semua mod q
+    larik pangkat = []
+    angka x = 1
+    ulang 256 {
+        pangkat = _dorong(pangkat, x)
+        x = (x * 17) % _MLKEM_Q
+    }
+    larik z = []
+    larik g = []
+    angka i = 0
+    selama i < 128 {
+        angka b = 0
+        angka j = 0
+        selama j < 7 {
+            jika bitAND(bitKanan(i, j), 1) == 1 maka b = bitOR(b, bitKiri(1, 6 - j)) akhir
+            j += 1
+        }
+        z = _dorong(z, pangkat[b])
+        g = _dorong(g, pangkat[2 * b + 1])
+        i += 1
+    }
+    _mlkemZeta = z
+    _mlkemGamma = g
+    kembali 0
+}
+
+fungsi _mlkemNol() {
+    larik f = []
+    ulang 256 { f = _dorong(f, 0) }
+    kembali f
+}
+
+fungsi _mlkemIris(b, mulai, n) {
+    larik h = []
+    angka i = 0
+    selama i < n {
+        h = _dorong(h, b[mulai + i])
+        i += 1
+    }
+    kembali h
+}
+
+fungsi _mlkemSambung(a, b) {
+    larik h = []
+    untuk x dalam a { h = _dorong(h, x) }
+    untuk x dalam b { h = _dorong(h, x) }
+    kembali h
+}
+
+fungsi _mlkemNtt(f) {
+    angka k = 1
+    angka len_ = 128
+    selama len_ >= 2 {
+        angka mulai = 0
+        selama mulai < 256 {
+            angka zeta = _mlkemZeta[k]
+            k += 1
+            angka j = mulai
+            selama j < mulai + len_ {
+                angka t = _mlkemRed(zeta * f[j + len_])
+                f[j + len_] = _mlkemKurangQ(f[j] + 3329 - t)
+                f[j] = _mlkemKurangQ(f[j] + t)
+                j += 1
+            }
+            mulai += 2 * len_
+        }
+        len_ = len_ / 2
+    }
+    kembali f
+}
+
+fungsi _mlkemNttBalik(f) {
+    angka k = 127
+    angka len_ = 2
+    selama len_ <= 128 {
+        angka mulai = 0
+        selama mulai < 256 {
+            angka zeta = _mlkemZeta[k]
+            k -= 1
+            angka j = mulai
+            selama j < mulai + len_ {
+                angka t = f[j]
+                f[j] = _mlkemKurangQ(t + f[j + len_])
+                f[j + len_] = _mlkemRed(zeta * (f[j + len_] + 3329 - t))
+                j += 1
+            }
+            mulai += 2 * len_
+        }
+        len_ = len_ * 2
+    }
+    angka i = 0
+    selama i < 256 {
+        f[i] = _mlkemRed(f[i] * 3303)
+        i += 1
+    }
+    kembali f
+}
+
+// h += f * g di ranah NTT
+fungsi _mlkemKaliTambah(h, f, g) {
+    angka i = 0
+    selama i < 128 {
+        angka a0 = f[2 * i]
+        angka a1 = f[2 * i + 1]
+        angka b0 = g[2 * i]
+        angka b1 = g[2 * i + 1]
+        h[2 * i] = _mlkemRed(h[2 * i] + a0 * b0 + _mlkemRed(a1 * b1) * _mlkemGamma[i])
+        h[2 * i + 1] = _mlkemRed(h[2 * i + 1] + a0 * b1 + a1 * b0)
+        i += 1
+    }
+    kembali h
+}
+
+fungsi _mlkemTambah(f, g) {
+    angka i = 0
+    selama i < 256 {
+        f[i] = _mlkemKurangQ(f[i] + g[i])
+        i += 1
+    }
+    kembali f
+}
+
+// SampleNTT: koefisien seragam dari SHAKE128(rho || j || i)
+fungsi _mlkemSampel(rho, j, i) {
+    larik masuk = _mlkemSambung(rho, [j, i])
+    angka n = 504
+    selama benar {
+        larik b = sandiShake(masuk, 128, n)
+        larik a = []
+        angka p = 0
+        selama panjang(a) < 256 dan p + 3 <= n {
+            angka d1 = b[p] + 256 * (b[p + 1] % 16)
+            angka d2 = lantai(b[p + 1] / 16) + 16 * b[p + 2]
+            jika d1 < 3329 maka a = _dorong(a, d1) akhir
+            jika d2 < 3329 dan panjang(a) < 256 maka a = _dorong(a, d2) akhir
+            p += 3
+        }
+        jika panjang(a) == 256 maka kembali a akhir
+        // jarang sekali kurang: keluaran SHAKE yang lebih panjang punya awalan yang sama
+        n += 168
+    }
+}
+
+// SamplePolyCBD dengan eta = 2 dari PRF(s, N) = SHAKE256(s || N, 128)
+fungsi _mlkemCbd(s, n) {
+    larik b = sandiShake(_mlkemSambung(s, [n]), 256, 128)
+    larik f = []
+    untuk x dalam b {
+        // tiap byte memberi dua koefisien, masing-masing dari 4 bit
+        angka i = 0
+        selama i < 2 {
+            angka v = bitAND(bitKanan(x, 4 * i), 15)
+            angka a = bitAND(v, 1) + bitAND(bitKanan(v, 1), 1)
+            angka c = bitAND(bitKanan(v, 2), 1) + bitAND(bitKanan(v, 3), 1)
+            f = _dorong(f, _mlkemKurangQ(a - c + 3329))
+            i += 1
+        }
+    }
+    kembali f
+}
+
+// ByteEncode_d dan ByteDecode_d: koefisien d bit, bit rendah dulu
+fungsi _mlkemKodekan(f, d) {
+    larik h = []
+    angka tampung = 0
+    angka bit_ = 0
+    untuk x dalam f {
+        tampung = bitOR(tampung, bitKiri(x, bit_))
+        bit_ += d
+        selama bit_ >= 8 {
+            h = _dorong(h, bitAND(tampung, 255))
+            tampung = bitKanan(tampung, 8)
+            bit_ -= 8
+        }
+    }
+    kembali h
+}
+
+fungsi _mlkemUraikan(b, d) {
+    larik f = []
+    angka tampung = 0
+    angka bit_ = 0
+    angka batas = bitKiri(1, d) - 1
+    untuk x dalam b {
+        tampung = bitOR(tampung, bitKiri(x, bit_))
+        bit_ += 8
+        selama bit_ >= d {
+            angka v = bitAND(tampung, batas)
+            // d = 12: ByteDecode mengurangi mod q (4095 < 2q); untuk d lain v selalu di bawah q
+            jika d == 12 maka v = _mlkemKurangQ(v) akhir
+            f = _dorong(f, v)
+            tampung = bitKanan(tampung, d)
+            bit_ -= d
+        }
+    }
+    kembali f
+}
+
+fungsi _mlkemPadat(f, d) {
+    // Compress_d: round(2^d * x / q) mod 2^d
+    larik h = []
+    angka batas = bitKiri(1, d) - 1
+    untuk x dalam f { h = _dorong(h, bitAND(_mlkemBagiQ(bitKiri(x, d) + 1664), batas)) }
+    kembali h
+}
+
+fungsi _mlkemUrai(f, d) {
+    // Decompress_d: round(q * y / 2^d)
+    larik h = []
+    angka setengah = bitKiri(1, d - 1)
+    untuk y dalam f { h = _dorong(h, bitKanan(3329 * y + setengah, d)) }
+    kembali h
+}
+
+fungsi _mlkemMatriks(rho) {
+    // A[i][j] = SampleNTT(rho || j || i)
+    larik a = []
+    angka i = 0
+    selama i < 3 {
+        larik baris = []
+        angka j = 0
+        selama j < 3 {
+            baris = _dorong(baris, _mlkemSampel(rho, j, i))
+            j += 1
+        }
+        a = _dorong(a, baris)
+        i += 1
+    }
+    kembali a
+}
+
+// K-PKE.Encrypt(ek, m, r)
+fungsi _mlkemSandikan(ek, m, r) {
+    larik t = []
+    angka i = 0
+    selama i < 3 {
+        t = _dorong(t, _mlkemUraikan(_mlkemIris(ek, 384 * i, 384), 12))
+        i += 1
+    }
+    larik a = _mlkemMatriks(_mlkemIris(ek, 1152, 32))
+    larik y = []
+    larik e1 = []
+    angka n = 0
+    ulang 3 {
+        y = _dorong(y, _mlkemNtt(_mlkemCbd(r, n)))
+        n += 1
+    }
+    ulang 3 {
+        e1 = _dorong(e1, _mlkemCbd(r, n))
+        n += 1
+    }
+    larik e2 = _mlkemCbd(r, n)
+    larik c = []
+    i = 0
+    selama i < 3 {
+        // u[i] = NTT^-1(sum_j A[j][i] * y[j]) + e1[i]
+        larik u = _mlkemNol()
+        angka j = 0
+        selama j < 3 {
+            u = _mlkemKaliTambah(u, a[j][i], y[j])
+            j += 1
+        }
+        u = _mlkemTambah(_mlkemNttBalik(u), e1[i])
+        untuk b dalam _mlkemKodekan(_mlkemPadat(u, 10), 10) { c = _dorong(c, b) }
+        i += 1
+    }
+    larik v = _mlkemNol()
+    i = 0
+    selama i < 3 {
+        v = _mlkemKaliTambah(v, t[i], y[i])
+        i += 1
+    }
+    v = _mlkemTambah(_mlkemTambah(_mlkemNttBalik(v), e2), _mlkemUrai(_mlkemUraikan(m, 1), 1))
+    untuk b dalam _mlkemKodekan(_mlkemPadat(v, 4), 4) { c = _dorong(c, b) }
+    kembali c
+}
+
+fungsi _mlkemCekByte(b, n, nama) {
+    jika tipe(b) != "larik" atau panjang(b) != n maka lempar(nama + ": harus larik " + n + " byte") akhir
+    untuk x dalam b {
+        jika tipe(x) != "angka" atau x < 0 atau x > 255 atau x != lantai(x) maka lempar(nama + ": isinya harus byte 0..255") akhir
+    }
+}
+
+fungsi _mlkemCekPublik(ek, nama) {
+    _mlkemCekByte(ek, 1184, nama)
+    // pemeriksaan modulus FIPS 203: setiap koefisien harus di bawah q
+    angka i = 0
+    selama i < 1152 {
+        jika bitOR(ek[i], bitKiri(bitAND(ek[i + 1], 15), 8)) >= 3329 atau bitOR(bitKanan(ek[i + 1], 4), bitKiri(ek[i + 2], 4)) >= 3329 maka
+            lempar(nama + ": kunci publik ML-KEM tidak sah")
+        akhir
+        i += 3
+    }
+}
+
+fungsi sandiMlkemKunciDari(benih) {
+    // pasangan kunci dari benih 64 byte (d || z), untuk tes dan kunci yang diturunkan; selebihnya pakai sandiMlkemKunci()
+    _mlkemCekByte(benih, 64, "sandiMlkemKunciDari()")
+    _mlkemSiapkan()
+    larik d = _mlkemIris(benih, 0, 32)
+    larik z = _mlkemIris(benih, 32, 32)
+    larik g = _sandiKeccak(_mlkemSambung(d, [3]), 72, 6, 64)
+    larik rho = _mlkemIris(g, 0, 32)
+    larik sigma = _mlkemIris(g, 32, 32)
+    larik a = _mlkemMatriks(rho)
+    larik s = []
+    larik e = []
+    angka n = 0
+    ulang 3 {
+        s = _dorong(s, _mlkemNtt(_mlkemCbd(sigma, n)))
+        n += 1
+    }
+    ulang 3 {
+        e = _dorong(e, _mlkemNtt(_mlkemCbd(sigma, n)))
+        n += 1
+    }
+    larik ek = []
+    larik dk = []
+    angka i = 0
+    selama i < 3 {
+        larik t = _mlkemNol()
+        angka j = 0
+        selama j < 3 {
+            t = _mlkemKaliTambah(t, a[i][j], s[j])
+            j += 1
+        }
+        t = _mlkemTambah(t, e[i])
+        untuk b dalam _mlkemKodekan(t, 12) { ek = _dorong(ek, b) }
+        untuk b dalam _mlkemKodekan(s[i], 12) { dk = _dorong(dk, b) }
+        i += 1
+    }
+    untuk b dalam rho { ek = _dorong(ek, b) }
+    // dk = dk_pke || ek || H(ek) || z
+    untuk b dalam ek { dk = _dorong(dk, b) }
+    untuk b dalam _sandiKeccak(ek, 136, 6, 32) { dk = _dorong(dk, b) }
+    untuk b dalam z { dk = _dorong(dk, b) }
+    kembali [ek, dk]
+}
+
+fungsi sandiMlkemKunci() {
+    // [kunci publik 1184 byte, kunci rahasia 2400 byte]; kunci publik boleh dibagikan, kunci rahasia jangan
+    kembali sandiMlkemKunciDari(sandiAcakByte(64))
+}
+
+fungsi sandiMlkemBungkusDari(ek, m) {
+    // sandiMlkemBungkus() dengan 32 byte acak m yang ditentukan sendiri, hanya untuk tes
+    _mlkemCekPublik(ek, "sandiMlkemBungkusDari()")
+    _mlkemCekByte(m, 32, "sandiMlkemBungkusDari()")
+    kembali _mlkemBungkus(ek, m)
+}
+
+fungsi _mlkemBungkus(ek, m) {
+    _mlkemSiapkan()
+    larik g = _sandiKeccak(_mlkemSambung(m, _sandiKeccak(ek, 136, 6, 32)), 72, 6, 64)
+    kembali [_mlkemIris(g, 0, 32), _mlkemSandikan(ek, m, _mlkemIris(g, 32, 32))]
+}
+
+fungsi sandiMlkemBungkus(ek) {
+    // [rahasia bersama 32 byte, bungkus 1088 byte]; kirim bungkusnya ke pemilik kunci
+    _mlkemCekPublik(ek, "sandiMlkemBungkus()")
+    kembali _mlkemBungkus(ek, sandiAcakByte(32))
+}
+
+fungsi sandiMlkemBuka(dk, c) {
+    // rahasia bersama 32 byte dari bungkus. Bungkus yang diubah orang tidak menimbulkan galat, tetapi
+    // menghasilkan rahasia acak yang tidak cocok (penolakan implisit FIPS 203), jadi tidak membocorkan apa pun
+    _mlkemCekByte(dk, 2400, "sandiMlkemBuka()")
+    _mlkemCekByte(c, 1088, "sandiMlkemBuka()")
+    _mlkemSiapkan()
+    larik ek = _mlkemIris(dk, 1152, 1184)
+    larik h = _mlkemIris(dk, 2336, 32)
+    // pemeriksaan kunci rahasia FIPS 203: H(ek) yang tersimpan harus cocok
+    jika tidak sandiSama(_sandiHeksLarik(_sandiKeccak(ek, 136, 6, 32)), _sandiHeksLarik(h)) maka lempar("sandiMlkemBuka(): kunci rahasia ML-KEM rusak") akhir
+    larik z = _mlkemIris(dk, 2368, 32)
+    // K-PKE.Decrypt: w = v - NTT^-1(s . NTT(u))
+    larik w = _mlkemNol()
+    angka i = 0
+    selama i < 3 {
+        larik s = _mlkemUraikan(_mlkemIris(dk, 384 * i, 384), 12)
+        larik u = _mlkemNtt(_mlkemUrai(_mlkemUraikan(_mlkemIris(c, 320 * i, 320), 10), 10))
+        w = _mlkemKaliTambah(w, s, u)
+        i += 1
+    }
+    w = _mlkemNttBalik(w)
+    larik v = _mlkemUrai(_mlkemUraikan(_mlkemIris(c, 960, 128), 4), 4)
+    i = 0
+    selama i < 256 {
+        w[i] = _mlkemKurangQ(v[i] + 3329 - w[i])
+        i += 1
+    }
+    larik m = _mlkemKodekan(_mlkemPadat(w, 1), 1)
+    larik g = _sandiKeccak(_mlkemSambung(m, h), 72, 6, 64)
+    larik tolak = _sandiKeccak(_mlkemSambung(z, c), 136, 31, 32)
+    larik c2 = _mlkemSandikan(ek, m, _mlkemIris(g, 32, 32))
+    // perbandingan waktu tetap, lalu pilih tanpa cabang yang bergantung pada isi
+    angka beda = 0
+    i = 0
+    selama i < 1088 {
+        beda = bitOR(beda, bitXOR(c[i], c2[i]))
+        i += 1
+    }
+    angka ganti_ = bitKanan(beda + 255, 8)  // 0 bila sama, 1 bila beda
+    larik k = []
+    i = 0
+    selama i < 32 {
+        k = _dorong(k, bitXOR(g[i], bitAND(ganti_ * 255, bitXOR(g[i], tolak[i]))))
+        i += 1
+    }
+    kembali k
 }

@@ -542,7 +542,7 @@ fungsi adalah_desimal(v) {
     akhir
     angka i = 0
     selama i < panjang(v) {
-        jika karakter(v, i) == "." maka
+        jika karakter(v, i) == "." atau karakter(v, i) == "e" maka
             kembali 1
         akhir
         i += 1
@@ -1414,7 +1414,7 @@ fungsi cg_nama_paket(path) {
     kembali potong(sisa, 0, g)
 }
 
-// ---------------------------------------------------------------- izin paket
+// izin paket
 // Bit: 1 perintah (execve), 2 berkas, 4 jaringan, 8 lingkungan (variabel env). Kebutuhan tiap fungsi
 // dihitung dari panggilan sistem, fungsi bawaan, dan semua fungsi yang bisa dicapainya
 larik CG_paket_modul = []          // [nama paket, isi program, sumber]
@@ -1756,7 +1756,7 @@ fungsi cg_butuh_net(body) {
         kembali 1
     akhir
     milik daftar = petaBaru()
-    untuk nm dalam ["sambung", "tlsSambung", "tlsPercaya", "kirim", "terima", "tutupKoneksi", "telusuri"] { petaIsi(daftar, nm, 1) }
+    untuk nm dalam ["sambung", "tlsSambung", "tlsPercaya", "tlsCabut", "kirim", "terima", "tutupKoneksi", "telusuri"] { petaIsi(daftar, nm, 1) }
     jika cg_ast_memuat(body, daftar) maka kembali 1 akhir
     kembali 0
 }
@@ -1783,6 +1783,8 @@ fungsi cg_proses_body(body, fn, ts, alias_awalan, dalam_modul) {
             jika lewati_fn == 0 maka
                 CG_nama_modul = _dorong(CG_nama_modul, nama_final)
                 larik nd_baru = ["FUNGSI", nama_final, nd[2], nd[3], nd[4]]
+                // argumen dikirim lewat 6 register; yang lebih dari itu akan hilang, jadi ditolak di sini
+                jika panjang(nd[2]) > 6 maka p_gagal("fungsi '#{nama_final}' punya " + panjang(nd[2]) + " parameter, paling banyak 6. Kumpulkan sisanya dalam satu larik", nd[4]) akhir
                 jika panjang(nd) > 5 maka
                     nd_baru = ["FUNGSI", nama_final, nd[2], nd[3], nd[4], nd[5], nd[6]]
                     jika panjang(nd[2]) > 6 maka p_gagal("fungsi tak_aman paling banyak 6 parameter", nd[4]) akhir
@@ -3765,7 +3767,7 @@ fungsi cg_dbl(node) {
     je   __dz_#{id}
 __do_#{id}:
     divsd xmm0, #{CG_DR}")
-                cg_dingin("__dz_#{id}:
+                cg_dingin("__dz_#{id}:   ; bendera 7
     jp   __do_#{id}
     call __galat_bagi_nol
     jmp  #{CG_err_target}")
@@ -5420,7 +5422,7 @@ fungsi cg_compound(node) {
 __do_#{id}:
     divsd xmm0, #{CG_DR}
 __ds_#{id}:")
-                cg_dingin("__dz_#{id}:
+                cg_dingin("__dz_#{id}:   ; bendera 7
     jp   __do_#{id}
     xorpd xmm0, xmm0
     jmp  __ds_#{id}")
@@ -7761,6 +7763,17 @@ _setEnvp:
 ")
 }
 
+fungsi cg_shell_android() {
+    // Android lama tidak punya /bin/sh
+    jika CG_arm64 == 0 maka kembali "" akhir
+    kembali "    lea  rdi, [rel __sh_android]
+    mov  rsi, r13
+    mov  rdx, qword [rel __envp]
+    mov  rax, 59
+    syscall
+"
+}
+
 fungsi cg_emit_runtime() {
     cg_emit("__print_int:
     push rbp
@@ -8956,7 +8969,7 @@ _banding:
     jnz  .bd_lp
     mov  eax, 1
     ret
-.bd_beda:
+.bd_beda:   ; bendera 1
     mov  eax, 3
     mov  rcx, -1
     cmovb rax, rcx
@@ -9093,7 +9106,7 @@ acakAngka:
     mov  rdx, qword [rel __envp]
     mov  rax, 59                 ; sys_execve
     syscall
-    mov  rdi, 127                ; execve gagal
+" + cg_shell_android() + "    mov  rdi, 127                ; execve gagal
     AKHIR_C
     mov  rax, 60
     syscall
@@ -9132,6 +9145,7 @@ acakAngka:
     cg_emit_data("    __nl: db 0xA
     __sh_path: db '/bin/sh', 0
     __sh_dashc: db '-c', 0")
+    jika CG_arm64 == 1 maka cg_emit_data("    __sh_android: db '/system/bin/sh', 0") akhir
     cg_emit("__ke_int:
     mov  rax, rdi
     test dil, 1
@@ -11541,6 +11555,8 @@ fungsi rd_mentah(node) {
 
 fungsi rd_asm(node) {
     jika RD_mode == 0 maka p_gagal("asm hanya boleh di dalam mentah { } atau fungsi tak_aman", node[2]) akhir
+    // asm { } mengandalkan urutan memori x86, yang lebih ketat daripada ARM64
+    jika CG_arm64 == 1 maka cg_emit("    urut 1") akhir
     larik dipakai = []
     angka i = 0
     selama i < panjang(node[1]) {
@@ -11568,6 +11584,7 @@ fungsi rd_asm(node) {
         cg_emit(baris_asm)
         i += 1
     }
+    jika CG_arm64 == 1 maka cg_emit("    urut 0") akhir
     // asm bisa menulis lebih lebar dari tipenya: bagian atas dinolkan lagi
     i = 0
     selama i < panjang(dipakai) {
@@ -12054,6 +12071,8 @@ fungsi generate_nasm(prog) {
     cg_emit("global _start
 
 _start:")
+    // sp sungguhan disalin ke register yang menjadi rsp
+    jika CG_arm64 == 1 maka cg_emit("    a64 0x910003F4") akhir
     // "; bila X" = baris ini hanya ikut kalau X ikut (lihat rk_pangkas)
     cg_emit("    mov  qword [rel __stack_top], rsp   ; bila __gc
     mov  r15, qword [rsp]      ; argc mentah dari OS
@@ -15013,6 +15032,20 @@ fungsi kc_inti() {
     kembali min([hasil, 16])
 }
 
+fungsi folder_sementara() {
+    // $TMPDIR bila ada, karena Android tidak punya /tmp. Namanya masuk ke perintah shell, jadi hanya
+    // huruf, angka, dan / . _ - yang diterima
+    teks d = _sistemEnvGet("TMPDIR")
+    jika d == "" atau karakter(d, 0) != "/" maka kembali "/tmp" akhir
+    angka i = 0
+    selama i < panjang(d) {
+        teks c = karakter(d, i)
+        jika tidak adalah_angka(c) dan cariTeks("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/._-", c) < 0 maka kembali "/tmp" akhir
+        i += 1
+    }
+    kembali d
+}
+
 fungsi kc_jalankan_semua(nama) {
     // periksa semua fungsi. Program besar dibagi ke beberapa proses, satu untuk setiap inti
     angka n = panjang(nama)
@@ -15021,7 +15054,7 @@ fungsi kc_jalankan_semua(nama) {
         untuk x dalam nama { kc_jalankan(x) }
         kembali 0
     akhir
-    teks dasar = "/tmp/loop-cek-#{_sistemPID()}-"
+    teks dasar = "#{folder_sementara()}/loop-cek-#{_sistemPID()}-"
     larik anak = []
     angka k = 1
     selama k < bagian {
@@ -21772,6 +21805,8 @@ fungsi rk_kamus() {
         rk_daftar("alignb", 6, 54 * k)
         rk_daftar_semua("resb resw", 6, 55 * k + 1, 1)
         rk_daftar_semua("resd resq", 6, 55 * k + 4, 4)
+        // hanya untuk ARM64: urutan memori di asm { }, dan instruksi ARM64 apa adanya
+        rk_daftar_semua("urut a64", 6, 56 * k, k)
     }
 }
 
@@ -22760,6 +22795,11 @@ tak_aman fungsi rk_arahan(angka64 kelas, angka64 kode, angka64 p0) -> angka64 {
     angka64 q = rk_hitungan(p0)
     jika q == 0 atau RK_simbol != 0 atau RK_nilai < 0 maka kembali 0 akhir
     angka64 v = RK_nilai
+    jika kelas == 56 atau kelas == 57 maka
+        jika A6 == 0 atau RK_bagian != 1 maka kembali 0 akhir
+        jika kelas == 56 maka A6_urut = v selain a6_w(v) akhir
+        kembali q
+    akhir
     jika kelas == 55 maka
         jika RK_bagian != 3 maka kembali 0 akhir
         RK_bss += v * kode
@@ -22931,6 +22971,7 @@ tak_aman fungsi rk_pasang_label(penunjuk<angka64> e_, angka64 biasa) -> angka64 
     jika e_[4] != 0 maka kembali 0 akhir
     e_[4] = RK_bagian
     jika RK_bagian == 1 maka
+        A6_bendera = 0
         e_[5] = RK_kode - RK_kode0
         e_[6] = (RK_lompat - RK_lompat0) / 32
     selain
@@ -22987,6 +23028,7 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
                 lewati
             akhir
             jika c == 59 atau c == 0 maka
+                jika A6 == 1 maka a6_petunjuk(p) akhir
                 p = rk_akhir_baris(p)
                 jika alamat(p) == 0 maka kembali alamat(baris) akhir
                 lewati
@@ -23024,6 +23066,7 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
         angka64 kelas = bitKanan(e_[5], 32)
         angka64 kode = bitAND(e_[5], 0xFFFFFFFF)
         angka64 dikunci = 0
+        angka64 awalan = 0
         jika kelas == 34 maka
             // rep: awalan untuk instruksi teks sesudahnya. lock: untuk hitungan yang tujuannya memori
             angka64 kunci = kode
@@ -23037,11 +23080,13 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
             jika e_[4] != 6 maka kembali alamat(baris) akhir
             jika kunci == 1 maka
                 jika kelas != 44 dan kelas != 7 dan (kelas != 1 atau kode == 7) maka kembali alamat(baris) akhir
-                rk_byte(0xF0)
+                jika A6 == 0 maka rk_byte(0xF0) akhir
                 dikunci = 1
+                awalan = 1
             selain
                 jika kelas != 33 maka kembali alamat(baris) akhir
-                rk_byte(0xF3)
+                jika A6 == 0 maka rk_byte(0xF3) akhir
+                awalan = 2
             akhir
         akhir
         jika kelas >= 50 maka
@@ -23052,7 +23097,7 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
             lewati
         akhir
         jika RK_bagian != 1 maka kembali alamat(baris) akhir
-        jika kelas == 32 atau kelas == 33 maka
+        jika A6 == 0 dan (kelas == 32 atau kelas == 33) maka
             selama kode > 0 {
                 rk_byte(kode)
                 kode = bitKanan(kode, 8)
@@ -23080,6 +23125,13 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
         akhir
         jika dikunci == 1 dan o[0] != 2 maka kembali alamat(baris) akhir
         angka64 jadi = 0
+        jika A6 == 1 maka
+            jadi = a6_baris(kelas, kode, o, n, awalan, alamat(p))
+            jika jadi == 0 maka kembali alamat(baris) akhir
+            p = rk_akhir_baris(p)
+            jika alamat(p) == 0 maka kembali alamat(baris) akhir
+            lewati
+        akhir
         jika kelas <= 3 maka
             jadi = rk_dua(kelas, kode, o, o + 8, n)
         selain
@@ -23267,6 +23319,8 @@ tak_aman fungsi rk_kepala(penunjuk<angka8> k, angka64 n_kode, angka64 n_data, an
     penunjuk<angka32> d = alamat(k)
     q[0] = 0x00010102464C457F
     d[4] = 0x003E0002
+    // EM_AARCH64
+    jika A6 == 1 maka d[4] = 0x00B70002 akhir
     d[5] = 1
     penunjuk<angka64> e_ = rk_label_mulai()
     q[3] = rk_alamat_simbol(e_, 0, 0)
@@ -23279,6 +23333,7 @@ tak_aman fungsi rk_kepala(penunjuk<angka8> k, angka64 n_kode, angka64 n_data, an
         penunjuk<angka32> t = alamat(s)
         t[0] = 1
         s[6] = 4096
+        jika A6 == 1 maka s[6] = 65536 akhir
         jika i == 0 maka
             t[1] = 5
             s[2] = 0x400000
@@ -23309,6 +23364,3917 @@ tak_aman fungsi rk_label_mulai() -> angka64 {
     penunjuk<angka8> p = alamat("_start")
     rk_baca_kata(alamat(p))
     kembali RK_kata
+}
+
+// ARM64 (AArch64)
+//
+// Perakit yang sama dengan sasaran lain: operan yang sudah dibaca rk_operan() ditulis sebagai instruksi
+// ARM64, jadi codegen, optimasi, GC, dan runtime tidak perlu tahu bedanya. Setiap instruksi x86 menjadi
+// satu sampai beberapa instruksi ARM64 dengan arti yang sama, termasuk benderanya.
+//
+// Register: rdi rsi rdx r10 r8 r9 = x0..x5 dan rax = x8, letak yang diminta kernel, jadi syscall tidak
+// memindahkan apa-apa. rcx = x6, r11 = x7, rbx = x19, rsp = x20, r12..r15 = x21..x24, rbp = x29.
+// rsp bukan sp sungguhan karena sp harus kelipatan 16. Bebas dipakai di dalam satu instruksi: x9..x17.
+// xmm0..xmm15 = v0..v15; bebas dipakai: v16..v31.
+//
+// Bendera: ARM64 menyimpan C terbalik sesudah pengurangan dan tidak menyetelnya untuk or, xor, dan geser.
+// Karena itu jenis penyetel terakhir diingat di A6_bendera, dan setiap syarat x86 diterjemahkan menurut
+// jenis itu. Syarat yang tidak bisa dijawab dengan pasti membuat perakitan gagal, bukan salah diam-diam.
+angka64 A6 = 0               // 1: hasilnya ARM64
+angka64 A6_reg = 0           // nomor register ARM64 untuk setiap register x86
+angka64 A6_bendera = 0       // 0 tidak ada, 1 kurang, 2 tambah, 3 logika, 4 inc/dec, 5 geser, 6 kali (NE = luap),
+                             // 7 pecahan, 8 bit (NE = CF), 9 hanya nol, 10 sesudah call (hanya nol)
+angka64 A6_perlu = 0         // syarat x86 (satu bit setiap nomor) yang dibaca sebelum bendera disetel lagi
+angka64 A6_urut = 0          // 1: di dalam asm { }, urutan memori mengikuti x86
+angka64 A6_dasar = 0         // hasil a6_alamat: register dasar, jarak, register indeks (-1 tanpa), geseran, label
+angka64 A6_jarak = 0
+angka64 A6_indeks = 0
+angka64 A6_skala = 0
+angka64 A6_label = 0
+
+tak_aman fungsi a6_w(angka64 v) -> angka64 {
+    penunjuk<angka32> k = RK_kode
+    k[0] = angka32(v)
+    RK_kode += 4
+    kembali 1
+}
+
+tak_aman fungsi a6_siapkan() -> angka64 {
+    penunjuk<angka64> r = A6_reg
+    jika A6_reg == 0 maka
+        r = alokasi(128)
+        A6_reg = alamat(r)
+    akhir
+    r[0] = 8 r[1] = 6 r[2] = 2 r[3] = 19 r[4] = 20 r[5] = 29 r[6] = 1 r[7] = 0
+    r[8] = 4 r[9] = 5 r[10] = 3 r[11] = 7 r[12] = 21 r[13] = 22 r[14] = 23 r[15] = 24
+    A6_bendera = 0
+    A6_urut = 0
+    kembali 1
+}
+
+tak_aman fungsi a6_r(angka64 x) -> angka64 {
+    penunjuk<angka64> r = A6_reg
+    kembali r[x]
+}
+
+// tiga register: d = n op m; kode sudah memuat bit 31 (64 bit) bila perlu
+tak_aman fungsi a6_3(angka64 kode, angka64 d, angka64 n, angka64 m) -> angka64 {
+    kembali a6_w(bitOR(bitOR(kode, d), bitOR(bitKiri(n, 5), bitKiri(m, 16))))
+}
+
+tak_aman fungsi a6_sf(angka64 u) -> angka64 {
+    jika u == 8 maka kembali 0x80000000 akhir
+    kembali 0
+}
+
+tak_aman fungsi a6_salin_reg(angka64 d, angka64 n, angka64 u) -> angka64 {
+    // salinan 32 bit mengosongkan bagian atas, sama seperti x86
+    jika d == n dan u == 8 maka kembali 1 akhir
+    kembali a6_3(0x2A0003E0 + a6_sf(u), d, 0, n)
+}
+
+tak_aman fungsi a6_logika(angka64 v, angka64 lebar) -> angka64 {
+    // angka v sebagai immediate instruksi logika (N:immr:imms di bit 10), atau -1 bila tidak bisa
+    jika lebar == 32 maka
+        v = bitAND(v, 0xFFFFFFFF)
+        v = bitOR(v, bitKiri(v, 32))
+    akhir
+    jika v == 0 atau v == 0 - 1 maka kembali 0 - 1 akhir
+    // panjang pola yang berulang
+    angka64 e = 64
+    selama e > 2 {
+        angka64 h = e / 2
+        angka64 topeng = bitKiri(1, h) - 1
+        jika bitAND(v, topeng) != bitAND(bitKanan(v, h), topeng) maka hentikan akhir
+        e = h
+    }
+    angka64 t = 0 - 1
+    jika e < 64 maka t = bitKiri(1, e) - 1 akhir
+    angka64 x = bitAND(v, t)
+    // putar sampai semua bit 1 berkumpul di bawah
+    angka64 r = 0
+    selama r < e {
+        angka64 n1 = 0
+        angka64 y = x
+        selama bitAND(y, 1) == 1 dan n1 < e {
+            y = bitAND(bitKanan(y, 1), 0x7FFFFFFFFFFFFFFF)
+            n1 += 1
+        }
+        jika y == 0 dan n1 > 0 maka
+            angka64 s = bitOR(bitAND(0 - bitKiri(e, 1), 63), n1 - 1)
+            angka64 nn = 0
+            jika e == 64 maka
+                nn = 1
+                s = n1 - 1
+            akhir
+            kembali bitOR(bitOR(bitKiri(nn, 22), bitKiri(bitAND(e - r, e - 1), 16)), bitKiri(s, 10))
+        akhir
+        // x = x diputar satu bit ke kanan
+        angka64 b0 = bitAND(x, 1)
+        x = bitOR(bitAND(bitKanan(x, 1), bitKanan(t, 1)), bitKiri(b0, e - 1))
+        jika e == 64 maka x = bitOR(bitAND(x, 0x7FFFFFFFFFFFFFFF), bitKiri(b0, 63)) akhir
+        r += 1
+    }
+    kembali 0 - 1
+}
+
+tak_aman fungsi a6_konst(angka64 d, angka64 v, angka64 u) -> angka64 {
+    // register d = v, instruksi sesedikit mungkin
+    angka64 sf = a6_sf(u)
+    angka64 n = 4
+    jika u != 8 maka
+        v = bitAND(v, 0xFFFFFFFF)
+        n = 2
+    akhir
+    angka64 nol = 0
+    angka64 satu = 0
+    angka64 i = 0
+    selama i < n {
+        angka64 h = bitAND(bitKanan(v, i * 16), 0xFFFF)
+        jika h == 0 maka nol += 1 akhir
+        jika h == 0xFFFF maka satu += 1 akhir
+        i += 1
+    }
+    jika nol < n - 1 dan satu < n - 1 maka
+        angka64 l = a6_logika(v, n * 16)
+        // orr d, xzr, #v
+        jika l >= 0 maka kembali a6_w(0x320003E0 + sf + l + d) akhir
+    akhir
+    angka64 balik = 0
+    jika satu > nol maka balik = 1 akhir
+    angka64 pertama = 1
+    i = 0
+    selama i < n {
+        angka64 g = bitAND(bitKanan(v, i * 16), 0xFFFF)
+        jika g != balik * 0xFFFF atau (i == n - 1 dan pertama == 1) maka
+            jika pertama == 1 maka
+                jika balik == 1 maka
+                    a6_w(0x12800000 + sf + i * 0x200000 + bitXOR(g, 0xFFFF) * 32 + d)
+                selain
+                    a6_w(0x52800000 + sf + i * 0x200000 + g * 32 + d)
+                akhir
+                pertama = 0
+            selain
+                a6_w(0x72800000 + sf + i * 0x200000 + g * 32 + d)
+            akhir
+        akhir
+        i += 1
+    }
+    kembali 1
+}
+
+tak_aman fungsi a6_tambah(angka64 d, angka64 n, angka64 v, angka64 u, angka64 s) -> angka64 {
+    // d = n + v, atau n - v bila s bit 1. s bit 0 menyetel bendera (d = 31: hanya bendera).
+    // Tambah v dan kurang -v memberi N, Z, C, V yang sama kecuali v = 0. x17 dipakai bila v besar
+    jika u == 4 maka
+        v = bitAND(v, 0xFFFFFFFF)
+        jika v > 0x7FFFFFFF maka v -= 0x100000000 akhir
+    akhir
+    angka64 kurang = bitKanan(s, 1)
+    s = bitAND(s, 1)
+    // bilangan paling negatif tidak punya lawan positif, jadi V-nya akan salah bila dibalik
+    angka64 terkecil = 0 - 0x80000000
+    jika u == 8 maka terkecil = 0 - 0x7FFFFFFFFFFFFFFF - 1 akhir
+    jika v < 0 dan v != terkecil maka
+        v = 0 - v
+        kurang = 1 - kurang
+    akhir
+    angka64 kode = 0x11000000 + a6_sf(u) + s * 0x20000000 + kurang * 0x40000000
+    jika v >= 0 dan v < 4096 maka kembali a6_w(kode + v * 1024 + n * 32 + d) akhir
+    jika v > 0 dan v < 0x1000000 maka
+        jika bitAND(v, 4095) == 0 maka kembali a6_w(kode + 0x400000 + v / 4096 * 1024 + n * 32 + d) akhir
+        jika s == 0 maka
+            a6_w(kode + 0x400000 + v / 4096 * 1024 + n * 32 + d)
+            kembali a6_w(kode + bitAND(v, 4095) * 1024 + d * 32 + d)
+        akhir
+    akhir
+    a6_konst(17, v, u)
+    kembali a6_3(kode - 0x06000000, d, n, 17)
+}
+
+tak_aman fungsi a6_geser_kiri(angka64 d, angka64 n, angka64 g, angka64 u) -> angka64 {
+    // lsl d, n, #g
+    jika g == 0 maka kembali a6_salin_reg(d, n, u) akhir
+    jika u == 8 maka kembali a6_w(0xD3400000 + bitAND(0 - g, 63) * 0x10000 + (63 - g) * 1024 + n * 32 + d) akhir
+    kembali a6_w(0x53000000 + bitAND(0 - g, 31) * 0x10000 + (31 - g) * 1024 + n * 32 + d)
+}
+
+tak_aman fungsi a6_geser_kanan(angka64 d, angka64 n, angka64 g, angka64 u, angka64 tanda) -> angka64 {
+    // lsr d, n, #g, atau asr bila tanda = 1
+    angka64 kode = 0x53007C00
+    jika u == 8 maka kode = 0xD340FC00 akhir
+    kembali a6_w(kode - tanda * 0x40000000 + g * 0x10000 + n * 32 + d)
+}
+
+// memori
+
+tak_aman fungsi a6_catat_label(angka64 d, angka64 simbol, angka64 tambahan) -> angka64 {
+    // d = halaman 4 KB tempat label berada; sisa 12 bitnya ditulis instruksi berikutnya
+    rk_catat(simbol, tambahan, 5, RK_kode - RK_kode0)
+    kembali a6_w(0x90000000 + d)
+}
+
+tak_aman fungsi a6_alamat(penunjuk<angka64> o, angka64 ukuran) -> angka64 {
+    // siapkan alamat operan memori untuk a6_muat() dengan akses 2^ukuran byte. x16 dan x17 dipakai
+    A6_label = 0
+    A6_indeks = 0 - 1
+    A6_skala = 0
+    A6_jarak = o[5]
+    angka64 b = o[2]
+    jika b == 0 - 2 maka
+        a6_catat_label(16, o[6], o[5])
+        A6_dasar = 16
+        A6_label = o[6]
+        kembali 1
+    akhir
+    angka64 x = o[3]
+    angka64 g = 0
+    jika o[4] == 2 maka g = 1 akhir
+    jika o[4] == 4 maka g = 2 akhir
+    jika o[4] == 8 maka g = 3 akhir
+    jika b >= 0 maka b = a6_r(b) akhir
+    jika x >= 0 maka x = a6_r(x) akhir
+    jika o[7] == 1 maka
+        // alamat 32 bit: hitungannya dipotong 32 bit
+        jika x >= 0 maka
+            jika b < 0 maka b = 31 akhir
+            a6_w(0x0B000000 + x * 0x10000 + g * 1024 + b * 32 + 16)
+        selain
+            a6_salin_reg(16, b, 4)
+        akhir
+        jika A6_jarak != 0 maka a6_tambah(16, 16, A6_jarak, 4, 0) akhir
+        A6_jarak = 0
+        A6_dasar = 16
+        kembali 1
+    akhir
+    jika x >= 0 maka
+        jika b >= 0 dan A6_jarak == 0 dan (g == 0 atau g == ukuran) maka
+            A6_dasar = b
+            A6_indeks = x
+            A6_skala = g
+            kembali 1
+        akhir
+        jika b < 0 maka
+            a6_geser_kiri(16, x, g, 8)
+        selain
+            a6_w(0x8B000000 + x * 0x10000 + g * 1024 + b * 32 + 16)
+        akhir
+        b = 16
+    akhir
+    A6_dasar = b
+    kembali a6_jangkau(ukuran)
+}
+
+tak_aman fungsi a6_jangkau(angka64 ukuran) -> angka64 {
+    // pastikan jaraknya muat di dalam instruksi
+    angka64 v = A6_jarak
+    jika v >= 0 - 256 dan v <= 255 maka kembali 1 akhir
+    jika v >= 0 dan bitAND(v, bitKiri(1, ukuran) - 1) == 0 dan bitKanan(v, ukuran) < 4096 maka kembali 1 akhir
+    a6_konst(17, v, 8)
+    a6_3(0x8B000000, 16, A6_dasar, 17)
+    A6_dasar = 16
+    A6_jarak = 0
+    kembali 1
+}
+
+tak_aman fungsi a6_ls(angka64 ukuran, angka64 opc, angka64 t) -> angka64 {
+    // muat atau simpan register t di alamat dari a6_alamat(). ukuran 0..4 (4: 16 byte, vektor)
+    // opc: 0 simpan, 1 muat, 2 muat bertanda ke 64 bit; ditambah 16 untuk register vektor
+    angka64 dasar_ = bitAND(ukuran, 3) * 0x40000000 + bitAND(opc, 3) * 0x400000
+    jika opc >= 16 maka dasar_ += 0x4000000 akhir
+    jika ukuran == 4 maka dasar_ += 0x800000 akhir
+    dasar_ += A6_dasar * 32 + t
+    jika A6_label != 0 maka
+        rk_catat(A6_label, A6_jarak, 8 + ukuran, RK_kode - RK_kode0)
+        kembali a6_w(0x39000000 + dasar_)
+    akhir
+    jika A6_indeks >= 0 maka
+        angka64 s = 0
+        jika A6_skala > 0 maka s = 0x1000 akhir
+        kembali a6_w(0x38206800 + dasar_ + s + A6_indeks * 0x10000)
+    akhir
+    angka64 v = A6_jarak
+    jika v >= 0 dan bitAND(v, bitKiri(1, ukuran) - 1) == 0 maka kembali a6_w(0x39000000 + dasar_ + bitKanan(v, ukuran) * 1024) akhir
+    kembali a6_w(0x38000000 + dasar_ + bitAND(v, 511) * 0x1000)
+}
+
+tak_aman fungsi a6_log2(angka64 u) -> angka64 {
+    jika u == 1 maka kembali 0 akhir
+    jika u == 2 maka kembali 1 akhir
+    jika u == 4 maka kembali 2 akhir
+    jika u == 8 maka kembali 3 akhir
+    kembali 4
+}
+
+tak_aman fungsi a6_muat(angka64 t, penunjuk<angka64> o, angka64 u) -> angka64 {
+    // t = isi memori u byte, bagian atasnya nol
+    angka64 z = a6_log2(u)
+    a6_alamat(o, z)
+    a6_ls(z, 1, t)
+    // di asm { }: bacaan sesudahnya tidak boleh mendahului yang ini (dmb ishld)
+    jika A6_urut == 1 maka a6_w(0xD50339BF) akhir
+    kembali 1
+}
+
+tak_aman fungsi a6_simpan(angka64 t, penunjuk<angka64> o, angka64 u) -> angka64 {
+    angka64 z = a6_log2(u)
+    a6_alamat(o, z)
+    // di asm { }: semua akses sebelumnya harus terlihat lebih dulu (dmb ish)
+    jika A6_urut == 1 maka a6_w(0xD5033BBF) akhir
+    kembali a6_ls(z, 0, t)
+}
+
+tak_aman fungsi a6_simpan_lagi(angka64 t, angka64 u) -> angka64 {
+    // tulis kembali ke alamat yang baru saja dibaca a6_muat()
+    jika A6_urut == 1 maka a6_w(0xD5033BBF) akhir
+    kembali a6_ls(a6_log2(u), 0, t)
+}
+
+// syarat
+
+tak_aman fungsi a6_intip(penunjuk<angka8> p) -> angka64 {
+    // syarat yang membaca bendera sebelum disetel lagi. Dibaca maju sampai penyetel berikutnya; ret, jmp,
+    // dan label berarti ZF mungkin dibaca pemanggil
+    angka64 h = 0
+    angka64 baris = 0
+    selama baris < 64 {
+        baris += 1
+        p = rk_lewati_baris(p)
+        selama p[0] == 32 atau p[0] == 10 { p = p + 1 }
+        angka64 c = p[0]
+        jika c == 59 maka lewati akhir
+        // %%label, %if, %endmacro: sesudahnya tidak diketahui
+        jika c == 37 maka kembali bitOR(h, 0xFFFF) akhir
+        jika c < 97 atau c > 122 maka kembali bitOR(h, 0x30) akhir
+        // nama label tidak perlu dicari di tabel: cukup lihat titik dua di belakangnya
+        penunjuk<angka8> q = p
+        selama q[0] > 32 dan q[0] != 58 { q = q + 1 }
+        jika q[0] == 58 maka kembali bitOR(h, 0x30) akhir
+        RK_lihat = 1
+        angka64 ada = rk_baca_kata(alamat(p))
+        RK_lihat = 0
+        jika ada == 0 atau RK_kata == 0 maka kembali bitOR(h, 0xFFFF) akhir
+        penunjuk<angka64> e_ = RK_kata
+        jika e_[4] != 6 maka kembali bitOR(h, 0xFFFF) akhir
+        angka64 kelas = bitKanan(e_[5], 32)
+        angka64 kode = bitAND(e_[5], 0xFFFFFFFF)
+        jika kelas == 10 atau kelas == 13 atau kelas == 14 maka
+            h = bitOR(h, bitKiri(1, kode))
+            lewati
+        akhir
+        // adc dan sbb membaca CF lalu menyetel semuanya
+        jika kelas == 1 dan (kode == 2 atau kode == 3) maka kembali bitOR(h, 4) akhir
+        // penyetel semua bendera yang dipakai
+        jika kelas == 1 atau kelas == 3 atau kelas == 6 maka kembali h akhir
+        jika kelas == 5 dan kode != 2 maka kembali h akhir
+        jika (kelas == 20 dan bitAND(kode, 0xFE) == 0x2E) atau (kelas == 39 dan bitAND(kode, 255) == 0xDF) maka kembali h akhir
+        // geseran dan inc/dec bisa membiarkan sebagian; bit hanya menyetel CF
+        jika kelas == 4 atau kelas == 7 atau kelas == 15 atau kelas == 16 maka
+            jika kelas == 16 atau kelas == 7 maka kembali h akhir
+            lewati
+        akhir
+        jika kelas == 11 atau kelas == 12 atau kelas == 32 maka
+            // syscall dan call tidak meneruskan bendera; ret meneruskan ZF
+            jika kelas == 12 atau kode == 0x050F maka kembali h akhir
+            jika kelas == 11 atau kode == 0xC3 atau kode == 0x0B0F maka kembali bitOR(h, 0x30) akhir
+        akhir
+    }
+    kembali bitOR(h, 0xFFFF)
+}
+
+tak_aman fungsi a6_petunjuk(penunjuk<angka8> p) -> angka64 {
+    // "nama:   ; bendera N": label ini hanya dicapai dengan bendera jenis N yang masih berlaku
+    jika p[0] != 59 atau p[1] != 32 maka kembali 0 akhir
+    jika rk_kata_sama(p + 2, "bendera") == 0 maka kembali 0 akhir
+    A6_bendera = p[10] - 48
+    kembali 1
+}
+
+tak_aman fungsi a6_syarat(angka64 k) -> angka64 {
+    // syarat x86 nomor k -> syarat ARM64 menurut jenis bendera terakhir.
+    // 100: EQ atau VS, 101: MI atau GT, 102: EQ atau CS, 103: NE dan CC, -1: tidak bisa dijawab
+    angka64 j = A6_bendera
+    jika j == 0 maka kembali 0 - 1 akhir
+    jika k == 4 dan j != 6 dan j != 7 dan j != 8 maka kembali 0 akhir
+    jika k == 5 dan j != 6 dan j != 7 dan j != 8 maka kembali 1 akhir
+    jika j == 6 atau j == 8 maka
+        jika k == 2 atau (k == 0 dan j == 6) maka kembali 1 akhir
+        jika k == 3 atau (k == 1 dan j == 6) maka kembali 0 akhir
+        kembali 0 - 1
+    akhir
+    jika j == 7 maka
+        jika k == 2 maka kembali 11 akhir
+        jika k == 3 maka kembali 10 akhir
+        jika k == 4 maka kembali 100 akhir
+        jika k == 5 maka kembali 101 akhir
+        jika k == 6 maka kembali 13 akhir
+        jika k == 7 maka kembali 12 akhir
+        jika k == 10 maka kembali 6 akhir
+        jika k == 11 maka kembali 7 akhir
+        kembali 0 - 1
+    akhir
+    jika j >= 9 maka kembali 0 - 1 akhir
+    jika k == 8 maka kembali 4 akhir
+    jika k == 9 maka kembali 5 akhir
+    jika j == 5 atau k == 10 atau k == 11 maka kembali 0 - 1 akhir
+    jika k == 0 maka kembali 6 akhir
+    jika k == 1 maka kembali 7 akhir
+    jika k == 12 maka kembali 11 akhir
+    jika k == 13 maka kembali 10 akhir
+    jika k == 14 maka kembali 13 akhir
+    jika k == 15 maka kembali 12 akhir
+    // tinggal b, ae, be, a
+    jika j == 1 maka
+        jika k == 2 maka kembali 3 akhir
+        jika k == 3 maka kembali 2 akhir
+        jika k == 6 maka kembali 9 akhir
+        kembali 8
+    akhir
+    jika j == 2 maka
+        jika k == 2 maka kembali 2 akhir
+        jika k == 3 maka kembali 3 akhir
+        kembali 96 + k
+    akhir
+    jika j == 3 maka
+        // CF selalu 0: b tidak pernah, ae selalu (V juga selalu 0)
+        jika k == 2 maka kembali 6 akhir
+        jika k == 3 maka kembali 7 akhir
+        jika k == 6 maka kembali 0 akhir
+        kembali 1
+    akhir
+    kembali 0 - 1
+}
+
+tak_aman fungsi a6_uji(angka64 r, angka64 u, angka64 jenis) -> angka64 {
+    // setel bendera dari isi r bila masih akan dibaca
+    A6_bendera = 0
+    jika A6_perlu == 0 maka kembali 1 akhir
+    A6_bendera = jenis
+    // ands xzr, r, r
+    kembali a6_3(0x6A000000 + a6_sf(u), 31, r, r)
+}
+
+tak_aman fungsi a6_pilih(angka64 d, angka64 n, angka64 m, angka64 c, angka64 sf) -> angka64 {
+    // d = c ? n : m (csel). Untuk syarat gabungan dua kali
+    jika c >= 100 maka
+        angka64 c1 = 0
+        angka64 c2 = 6
+        jika c == 101 maka
+            c1 = 4
+            c2 = 12
+        akhir
+        jika c >= 102 maka c2 = 2 akhir
+        jika c == 103 maka
+            // kebalikan 102: kedua sumbernya bertukar
+            angka64 tukar_ = n
+            n = m
+            m = tukar_
+        akhir
+        a6_w(0x1A800000 + sf + m * 0x10000 + c1 * 0x1000 + n * 32 + 17)
+        kembali a6_w(0x1A800000 + sf + 17 * 0x10000 + c2 * 0x1000 + n * 32 + d)
+    akhir
+    kembali a6_w(0x1A800000 + sf + m * 0x10000 + c * 0x1000 + n * 32 + d)
+}
+
+// lompatan dan panggilan
+
+tak_aman fungsi a6_lompat(angka64 simbol, angka64 syarat) -> angka64 {
+    // syarat ARM64, atau 14 tanpa syarat. Panjangnya 4 byte, 8 bila sasaran bersyaratnya terlalu jauh
+    penunjuk<angka64> t = RK_lompat
+    t[0] = RK_kode - RK_kode0
+    t[1] = simbol
+    t[2] = 64 + syarat
+    t[3] = 4
+    RK_lompat += 32
+    kembali 1
+}
+
+tak_aman fungsi a6_lompat_gabungan(angka64 simbol, angka64 c) -> angka64 {
+    jika c == 103 maka
+        // b.cs melewati dua instruksi berikutnya, yang panjangnya dibuat tetap
+        a6_w(0x54000062)
+        a6_lompat(simbol, 1)
+        penunjuk<angka64> t = RK_lompat - 32
+        t[3] = 8
+        kembali 1
+    akhir
+    jika c == 101 maka
+        a6_lompat(simbol, 4)
+        kembali a6_lompat(simbol, 12)
+    akhir
+    a6_lompat(simbol, 0)
+    jika c == 102 maka kembali a6_lompat(simbol, 2) akhir
+    kembali a6_lompat(simbol, 6)
+}
+
+tak_aman fungsi a6_panggil(angka64 simbol) -> angka64 {
+    // call: alamat kembali tetap ditaruh di tumpukan. bl mengisi x30 dengan nilai yang sama dan
+    // memberi tahu penebak lompatan, jadi ret di ujungnya tidak salah tebak
+    a6_w(0x1000007E)
+    a6_w(0xF81F8E9E)
+    rk_catat(simbol, 0, 7, RK_kode - RK_kode0)
+    A6_bendera = 10
+    kembali a6_w(0x94000000)
+}
+
+tak_aman fungsi a6_panggil_nama(teks nama) -> angka64 {
+    penunjuk<angka8> p = alamat(nama)
+    rk_baca_kata(alamat(p))
+    kembali a6_panggil(RK_kata)
+}
+
+// register 8 dan 16 bit
+
+tak_aman fungsi a6_sisip(penunjuk<angka64> o, angka64 r) -> angka64 {
+    // tulis r ke register x86 sebagian; sisa bitnya tidak berubah
+    angka64 u = o[1]
+    jika u == 4 atau u == 8 maka kembali a6_salin_reg(a6_r(o[2]), r, u) akhir
+    // ah, ch, dh, bh: bit 8 sampai 15
+    jika o[3] == 3 maka kembali a6_w(0xB3781C00 + r * 32 + a6_r(o[2] - 4)) akhir
+    kembali a6_w(0xB3400000 + (u * 8 - 1) * 1024 + r * 32 + a6_r(o[2]))
+}
+
+tak_aman fungsi a6_isi(penunjuk<angka64> o, angka64 u, angka64 bantu) -> angka64 {
+    // register ARM64 yang memuat isi operan; bit di atas u byte tidak dijamin nol untuk register kecil
+    jika o[0] == 1 maka
+        jika o[3] == 3 maka
+            a6_w(0x53083C00 + a6_r(o[2] - 4) * 32 + bantu)
+            kembali bantu
+        akhir
+        kembali a6_r(o[2])
+    akhir
+    jika o[0] == 2 maka
+        a6_muat(bantu, o, u)
+        kembali bantu
+    akhir
+    a6_konst(bantu, o[5], u)
+    kembali bantu
+}
+
+// bilangan bulat
+
+tak_aman fungsi a6_hitung(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    // add or adc sbb and sub xor cmp (0..7), dan test (8)
+    angka64 u = a[1]
+    jika u == 0 dan b[0] == 1 maka u = b[1] akhir
+    jika u == 0 maka kembali 0 akhir
+    jika b[0] != 3 dan b[1] != 0 dan b[1] != u maka kembali 0 akhir
+    jika b[0] == 3 dan b[6] != 0 maka kembali 0 akhir
+    jika u < 4 maka kembali a6_hitung_kecil(kode, a, b, u) akhir
+    angka64 sf = a6_sf(u)
+    angka64 v = b[5]
+    angka64 angka_ = 0
+    jika b[0] == 3 maka angka_ = 1 akhir
+    // xor r, r: nol
+    jika kode == 6 dan a[0] == 1 dan b[0] == 1 dan a[2] == b[2] maka
+        a6_konst(a6_r(a[2]), 0, u)
+        kembali a6_uji(31, u, 3)
+    akhir
+    angka64 m = 0
+    jika b[0] == 2 maka
+        a6_muat(9, b, u)
+        m = 9
+    akhir
+    jika b[0] == 1 maka m = a6_r(b[2]) akhir
+    angka64 n = 17
+    jika a[0] == 1 maka n = a6_r(a[2]) akhir
+    jika a[0] == 2 maka
+        // angka yang butuh register disiapkan sebelum alamat, karena x16 dan x17 dipakai alamat
+        a6_muat(10, a, u)
+        n = 10
+    akhir
+    angka64 d = n
+    jika kode == 7 atau kode == 8 maka d = 31 akhir
+    jika kode == 0 atau kode == 5 atau kode == 7 maka
+        // add, sub, cmp
+        angka64 kurang = 1
+        jika kode == 0 maka kurang = 0 akhir
+        angka64 s = 0
+        jika A6_perlu != 0 atau kode == 7 maka s = 1 akhir
+        jika angka_ == 1 maka
+            a6_tambah(d, n, v, u, kurang * 2 + s)
+        selain
+            a6_3(0x0B000000 + sf + s * 0x20000000 + kurang * 0x40000000, d, n, m)
+        akhir
+        A6_bendera = (2 - kurang) * s
+    selain
+        jika kode == 2 atau kode == 3 maka
+            // adc butuh bendera dari penjumlahan, sbb dari pengurangan
+            jika A6_bendera != 4 - kode maka kembali 0 akhir
+            jika angka_ == 1 maka
+                a6_konst(9, v, u)
+                m = 9
+            akhir
+            a6_3(0x3A000000 + sf + (kode - 2) * 0x40000000, d, n, m)
+        selain
+            // and or xor test
+            angka64 op = 0x0A000000
+            jika kode == 1 maka op = 0x2A000000 akhir
+            jika kode == 6 maka op = 0x4A000000 akhir
+            // and dan test bisa menyetel bendera sendiri
+            angka64 sendiri = 0
+            jika kode == 8 atau (kode == 4 dan A6_perlu != 0) maka
+                op = 0x6A000000
+                sendiri = 1
+            akhir
+            angka64 l = 0 - 1
+            jika angka_ == 1 maka
+                l = a6_logika(v, u * 8)
+                jika l < 0 maka
+                    a6_konst(9, v, u)
+                    m = 9
+                akhir
+            akhir
+            jika l >= 0 maka
+                a6_w(op + 0x08000000 + sf + l + n * 32 + d)
+            selain
+                a6_3(op + sf, d, n, m)
+            akhir
+            jika sendiri == 1 maka A6_bendera = 3 akhir
+            jika sendiri == 0 maka
+                jika a[0] == 2 maka a6_simpan_lagi(d, u) akhir
+                kembali a6_uji(d, u, 3)
+            akhir
+        akhir
+    akhir
+    jika a[0] == 2 dan d != 31 maka kembali a6_simpan_lagi(d, u) akhir
+    kembali 1
+}
+
+tak_aman fungsi a6_hitung_kecil(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, angka64 u) -> angka64 {
+    // operan 8 dan 16 bit. Bila bendera lengkap dibutuhkan, kedua operan digeser ke ujung atas register
+    // 32 bit dulu, sehingga N, Z, C, dan V-nya persis milik hitungan selebar itu
+    jika kode == 2 atau kode == 3 atau a[0] == 3 maka kembali 0 akhir
+    angka64 g = 32 - u * 8
+    angka64 topeng = bitKiri(1, u * 8) - 1
+    angka64 tanda = bitAND(A6_perlu, 0xF303)
+    angka64 v = bitAND(b[5], topeng)
+    angka64 logika = 0
+    jika kode == 1 atau kode == 4 atau kode == 6 atau kode == 8 maka logika = 1 akhir
+    angka64 m = 9
+    jika b[0] != 3 maka m = a6_isi(b, u, 9) akhir
+    jika kode == 7 dan b[0] == 3 dan (a[0] == 2 atau a[3] == 3) maka
+        // yang paling sering: byte di memori dibandingkan dengan angka
+        jika tanda == 0 maka
+            a6_isi(a, u, 10)
+            A6_bendera = 1
+            kembali a6_tambah(31, 10, v, 4, 3)
+        akhir
+    akhir
+    angka64 n = a6_isi(a, u, 10)
+    jika logika == 1 maka
+        jika kode == 8 maka
+            jika b[0] == 3 maka
+                // bit tanda hanya mungkin menyala bila ada di v
+                jika bitAND(v, bitKiri(1, u * 8 - 1)) == 0 atau tanda == 0 maka
+                    A6_bendera = 3
+                    angka64 l8 = a6_logika(v, 32)
+                    jika l8 >= 0 maka kembali a6_w(0x72000000 + l8 + n * 32 + 31) akhir
+                    a6_konst(9, v, 4)
+                    kembali a6_3(0x6A000000, 31, n, 9)
+                akhir
+                a6_konst(9, v, 4)
+            akhir
+            a6_3(0x0A000000, 10, n, m)
+        selain
+            angka64 op = 0x0A000000
+            jika kode == 1 maka op = 0x2A000000 akhir
+            jika kode == 6 maka op = 0x4A000000 akhir
+            jika b[0] == 3 maka a6_konst(9, v, 4) akhir
+            a6_3(op, 10, n, m)
+            jika a[0] == 2 maka a6_simpan_lagi(10, u) selain a6_sisip(a, 10) akhir
+        akhir
+        jika A6_perlu != 0 maka a6_geser_kiri(10, 10, g, 4) akhir
+        kembali a6_uji(10, 4, 3)
+    akhir
+    angka64 kurang = 1
+    jika kode == 0 maka kurang = 0 akhir
+    a6_geser_kiri(10, n, g, 4)
+    jika b[0] == 3 maka a6_konst(9, bitKiri(v, g), 4) selain a6_geser_kiri(9, m, g, 4) akhir
+    angka64 d = 10
+    jika kode == 7 maka d = 31 akhir
+    a6_3(0x2B000000 + kurang * 0x40000000, d, 10, 9)
+    A6_bendera = 2 - kurang
+    jika kode == 7 maka kembali 1 akhir
+    a6_geser_kanan(10, 10, g, 4, 0)
+    jika a[0] == 2 maka kembali a6_simpan_lagi(10, u) akhir
+    kembali a6_sisip(a, 10)
+}
+
+tak_aman fungsi a6_mov(penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    angka64 u = a[1]
+    jika u == 0 dan b[0] == 1 maka u = b[1] akhir
+    jika u == 0 atau a[0] == 3 maka kembali 0 akhir
+    jika b[0] != 3 dan b[1] != 0 dan b[1] != u maka kembali 0 akhir
+    jika a[0] == 1 maka
+        angka64 d = 0
+        jika a[3] != 3 maka d = a6_r(a[2]) akhir
+        jika b[0] == 3 maka
+            jika b[6] != 0 maka
+                jika u != 8 maka kembali 0 akhir
+                a6_catat_label(d, b[6], b[5])
+                rk_catat(b[6], b[5], 6, RK_kode - RK_kode0)
+                kembali a6_w(0x91000000 + d * 33)
+            akhir
+            jika u >= 4 maka kembali a6_konst(d, b[5], u) akhir
+            a6_konst(9, b[5], 4)
+            kembali a6_sisip(a, 9)
+        akhir
+        jika b[0] == 2 maka
+            jika u >= 4 maka kembali a6_muat(d, b, u) akhir
+            a6_muat(9, b, u)
+            kembali a6_sisip(a, 9)
+        akhir
+        kembali a6_sisip(a, a6_isi(b, u, 9))
+    akhir
+    jika b[0] == 2 atau (b[0] == 3 dan b[6] != 0) maka kembali 0 akhir
+    jika b[0] == 1 maka kembali a6_simpan(a6_isi(b, u, 9), a, u) akhir
+    jika b[5] == 0 maka kembali a6_simpan(31, a, u) akhir
+    a6_konst(9, b[5], u)
+    kembali a6_simpan(9, a, u)
+}
+
+tak_aman fungsi a6_geser(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    // rol ror - - shl shr - sar
+    angka64 u = a[1]
+    jika u < 4 atau kode == 2 atau kode == 3 atau a[0] == 3 maka kembali 0 akhir
+    angka64 sf = a6_sf(u)
+    angka64 r = a6_isi(a, u, 10)
+    jika b[0] == 1 maka
+        jika b[1] != 1 atau b[2] != 1 atau b[3] != 0 maka kembali 0 akhir
+        angka64 c = 6
+        angka64 k = 0x1AC02000
+        jika kode == 5 maka k = 0x1AC02400 akhir
+        jika kode == 7 maka k = 0x1AC02800 akhir
+        jika kode <= 1 maka k = 0x1AC02C00 akhir
+        jika kode == 0 maka
+            // rol n = ror -n
+            a6_3(0x4B0003E0, 9, 0, 6)
+            c = 9
+        akhir
+        a6_3(k + sf, r, r, c)
+    selain
+        jika b[0] != 3 atau b[6] != 0 maka kembali 0 akhir
+        angka64 g = bitAND(b[5], u * 8 - 1)
+        jika g == 0 maka kembali 1 akhir
+        jika kode == 4 maka a6_geser_kiri(r, r, g, u) akhir
+        jika kode == 5 maka a6_geser_kanan(r, r, g, u, 0) akhir
+        jika kode == 7 maka a6_geser_kanan(r, r, g, u, 1) akhir
+        jika kode <= 1 maka
+            jika kode == 0 maka g = u * 8 - g akhir
+            // extr r, r, r, #g
+            angka64 k2 = 0x13800000
+            jika u == 8 maka k2 = 0x93C00000 akhir
+            a6_w(k2 + r * 0x10000 + g * 1024 + r * 33)
+        akhir
+    akhir
+    jika a[0] == 2 maka a6_simpan_lagi(r, u) akhir
+    // rol dan ror hanya menyentuh CF dan OF
+    jika kode <= 1 maka
+        jika A6_bendera != 9 dan A6_bendera != 10 maka A6_bendera = 0 akhir
+        kembali 1
+    akhir
+    kembali a6_uji(r, u, 5)
+}
+
+tak_aman fungsi a6_kali(penunjuk<angka64> a, penunjuk<angka64> b, angka64 n) -> angka64 {
+    // imul d, s | d, angka | d, s, angka
+    penunjuk<angka64> c = b + 8
+    angka64 u = a[1]
+    jika u < 4 atau a[0] != 1 atau n < 2 maka kembali 0 akhir
+    angka64 sf = a6_sf(u)
+    angka64 d = a6_r(a[2])
+    angka64 x = d
+    angka64 y = 9
+    jika n == 3 maka
+        jika c[0] != 3 atau c[6] != 0 maka kembali 0 akhir
+        x = a6_isi(b, u, 10)
+        a6_konst(9, c[5], u)
+    selain
+        jika b[0] == 3 dan b[6] != 0 maka kembali 0 akhir
+        y = a6_isi(b, u, 9)
+    akhir
+    A6_bendera = 0
+    jika bitAND(A6_perlu, 0xF) == 0 maka kembali a6_w(0x1B007C00 + sf + y * 0x10000 + x * 32 + d) akhir
+    A6_bendera = 6
+    jika u == 8 maka
+        // luap bila separuh atas bukan perpanjangan tanda separuh bawah
+        a6_w(0x9B407C00 + y * 0x10000 + x * 32 + 11)
+        a6_w(0x9B007C00 + y * 0x10000 + x * 32 + d)
+        // subs xzr, x11, d, asr #63
+        kembali a6_w(0xEB800000 + d * 0x10000 + 63 * 1024 + 11 * 32 + 31)
+    akhir
+    a6_w(0x9B207C00 + y * 0x10000 + x * 32 + 11)
+    a6_salin_reg(d, 11, 4)
+    // subs xzr, x11, w11, sxtw
+    kembali a6_w(0xEB20C000 + 11 * 0x10000 + 11 * 32 + 31)
+}
+
+tak_aman fungsi a6_satu(angka64 kode, penunjuk<angka64> a) -> angka64 {
+    // not neg mul - div idiv (2..7); rax = x8, rdx = x2
+    angka64 u = a[1]
+    jika u < 4 atau a[0] == 3 maka kembali 0 akhir
+    angka64 sf = a6_sf(u)
+    angka64 r = a6_isi(a, u, 10)
+    jika kode == 2 maka
+        a6_3(0x2A2003E0 + sf, r, 0, r)
+        jika a[0] == 2 maka a6_simpan_lagi(r, u) akhir
+        kembali 1
+    akhir
+    jika kode == 3 maka
+        angka64 s = 0
+        jika A6_perlu != 0 maka s = 0x20000000 akhir
+        a6_3(0x4B0003E0 + sf + s, r, 0, r)
+        A6_bendera = 0
+        jika s != 0 maka A6_bendera = 1 akhir
+        jika a[0] == 2 maka a6_simpan_lagi(r, u) akhir
+        kembali 1
+    akhir
+    jika kode == 4 maka
+        jika u == 8 maka
+            a6_w(0x9BC07C00 + r * 0x10000 + 8 * 32 + 11)
+            a6_w(0x9B007C00 + r * 0x10000 + 8 * 32 + 8)
+            a6_salin_reg(2, 11, 8)
+        selain
+            a6_w(0x9BA07C00 + r * 0x10000 + 8 * 32 + 11)
+            a6_geser_kanan(2, 11, 32, 8, 0)
+            a6_salin_reg(8, 11, 4)
+        akhir
+        // CF = OF = separuh atas bukan nol
+        A6_bendera = 0
+        jika A6_perlu == 0 maka kembali 1 akhir
+        A6_bendera = 6
+        kembali a6_3(0x6A000000 + sf, 31, 2, 2)
+    akhir
+    A6_bendera = 0
+    // pembagi nol: berhenti seperti x86, bukan hasil 0
+    a6_w(0x35000040 + sf + r)
+    a6_w(0)
+    jika kode == 7 maka
+        // pembilangnya selalu hasil cqo atau cdq, jadi separuh atas hanya tanda
+        a6_w(0x1AC00C00 + sf + r * 0x10000 + 8 * 32 + 11)
+    selain
+        jika kode != 6 maka kembali 0 akhir
+        jika u == 8 maka
+            // separuh atas tidak nol: pembagian 128 bit lewat rutin
+            a6_w(0xB4000000 + 6 * 32 + 2)
+            jika r != 10 maka a6_salin_reg(10, r, 8) akhir
+            jika r == 10 maka a6_w(0xD503201F) akhir
+            a6_panggil_nama("__a6_bagi")
+            a6_w(0x14000000 + 4)
+            A6_bendera = 0
+        selain
+            // edx:eax 64 bit dibagi 32 bit
+            a6_salin_reg(11, 8, 4)
+            a6_w(0xAA000000 + 2 * 0x10000 + 32 * 1024 + 11 * 32 + 11)
+            a6_salin_reg(12, r, 4)
+            a6_w(0x9AC00800 + 12 * 0x10000 + 11 * 32 + 13)
+            a6_w(0x9B008000 + 12 * 0x10000 + 11 * 1024 + 13 * 32 + 2)
+            a6_salin_reg(2, 2, 4)
+            kembali a6_salin_reg(8, 13, 4)
+        akhir
+        a6_w(0x1AC00800 + sf + r * 0x10000 + 8 * 32 + 11)
+    akhir
+    // sisa = pembilang - hasil * pembagi
+    a6_w(0x1B008000 + sf + r * 0x10000 + 8 * 1024 + 11 * 32 + 2)
+    kembali a6_salin_reg(8, 11, u)
+}
+
+tak_aman fungsi a6_bit(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    // bt bts btr btc (4..7) pada register
+    angka64 u = a[1]
+    jika u < 4 atau a[0] != 1 maka kembali 0 akhir
+    angka64 sf = a6_sf(u)
+    angka64 r = a6_r(a[2])
+    angka64 l = 0
+    jika b[0] == 3 maka
+        l = a6_logika(bitKiri(1, bitAND(b[5], u * 8 - 1)), u * 8)
+        a6_w(0x72000000 + sf + l + r * 32 + 31)
+    selain
+        // x9 = 1 << indeks
+        a6_konst(9, 1, u)
+        a6_3(0x1AC02000 + sf, 9, 9, a6_r(b[2]))
+        a6_3(0x6A000000 + sf, 31, r, 9)
+    akhir
+    A6_bendera = 8
+    jika kode == 4 maka kembali 1 akhir
+    jika b[0] == 3 maka
+        jika kode == 5 maka kembali a6_w(0x32000000 + sf + l + r * 33) akhir
+        jika kode == 7 maka kembali a6_w(0x52000000 + sf + l + r * 33) akhir
+        l = a6_logika(0 - 1 - bitKiri(1, bitAND(b[5], u * 8 - 1)), u * 8)
+        kembali a6_w(0x12000000 + sf + l + r * 33)
+    akhir
+    jika kode == 5 maka kembali a6_3(0x2A000000 + sf, r, r, 9) akhir
+    jika kode == 7 maka kembali a6_3(0x4A000000 + sf, r, r, 9) akhir
+    kembali a6_3(0x0A200000 + sf, r, r, 9)
+}
+
+tak_aman fungsi a6_cari_bit(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    angka64 u = a[1]
+    jika u < 4 atau a[0] != 1 maka kembali 0 akhir
+    angka64 sf = a6_sf(u)
+    angka64 d = a6_r(a[2])
+    angka64 s = a6_isi(b, u, 9)
+    angka64 byte_ = bitAND(kode, 255)
+    jika byte_ == 0xB8 maka
+        // popcnt lewat register vektor
+        jika u == 4 maka a6_salin_reg(9, s, 4) selain a6_salin_reg(9, s, 8) akhir
+        a6_w(0x9E670000 + 9 * 32 + 16)
+        a6_w(0x0E205800 + 16 * 33)
+        a6_w(0x0E31B800 + 16 * 33)
+        a6_w(0x1E260000 + 16 * 32 + d)
+        kembali a6_uji(d, 4, 3)
+    akhir
+    jika A6_perlu != 0 dan kode < 0xF3000000 maka a6_3(0x6A000000 + sf, 31, s, s) akhir
+    A6_bendera = 9
+    jika byte_ == 0xBC maka
+        // rbit lalu clz
+        a6_w(0x5AC00000 + sf + s * 32 + d)
+        s = d
+    akhir
+    a6_w(0x5AC01000 + sf + s * 32 + d)
+    jika kode >= 0xF3000000 maka
+        // tzcnt dan lzcnt: ZF = hasilnya nol
+        jika A6_perlu != 0 maka a6_3(0x6A000000 + sf, 31, d, d) akhir
+        kembali 1
+    akhir
+    // bsr = 63 - clz
+    jika byte_ == 0xBD maka
+        jika u == 8 maka kembali a6_w(0xD2401400 + d * 33) akhir
+        kembali a6_w(0x52001000 + d * 33)
+    akhir
+    kembali 1
+}
+
+tak_aman fungsi a6_lea(penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    angka64 u = a[1]
+    jika u < 4 atau a[0] != 1 atau b[0] != 2 maka kembali 0 akhir
+    angka64 d = a6_r(a[2])
+    jika b[2] == 0 - 2 maka
+        a6_catat_label(d, b[6], b[5])
+        rk_catat(b[6], b[5], 6, RK_kode - RK_kode0)
+        kembali a6_w(0x91000000 + d * 33)
+    akhir
+    angka64 x = b[3]
+    angka64 r = b[2]
+    jika b[7] == 1 maka u = 4 akhir
+    jika x < 0 maka kembali a6_tambah(d, a6_r(r), b[5], u, 0) akhir
+    angka64 g = 0
+    jika b[4] == 2 maka g = 1 akhir
+    jika b[4] == 4 maka g = 2 akhir
+    jika b[4] == 8 maka g = 3 akhir
+    jika r < 0 maka
+        a6_geser_kiri(d, a6_r(x), g, u)
+    selain
+        a6_w(0x0B000000 + a6_sf(u) + a6_r(x) * 0x10000 + g * 1024 + a6_r(r) * 32 + d)
+    akhir
+    jika b[5] == 0 maka kembali 1 akhir
+    kembali a6_tambah(d, d, b[5], u, 0)
+}
+
+tak_aman fungsi a6_atom(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, angka64 dikunci) -> angka64 {
+    // xchg, lock xadd, lock add/or/and/sub/xor/inc/dec: ldaxr/stlxr diulang sampai berhasil, lalu dmb ish
+    // supaya sekuat awalan lock di x86
+    angka64 u = a[1]
+    jika u == 0 dan b[0] == 1 maka u = b[1] akhir
+    jika kelas == 41 dan a[0] == 1 maka
+        jika b[0] != 1 atau u < 4 maka kembali 0 akhir
+        a6_salin_reg(9, a6_r(a[2]), u)
+        a6_salin_reg(a6_r(a[2]), a6_r(b[2]), u)
+        kembali a6_salin_reg(a6_r(b[2]), 9, u)
+    akhir
+    jika u != 4 dan u != 8 maka kembali 0 akhir
+    jika a[0] != 2 atau (dikunci == 0 dan kelas != 41) maka kembali 0 akhir
+    angka64 besar = 0
+    jika u == 8 maka besar = 0x40000000 akhir
+    angka64 m = 12
+    jika b[0] == 1 dan kelas != 7 maka
+        m = a6_r(b[2])
+    selain
+        jika kelas == 7 maka
+            a6_konst(12, 1, u)
+        selain
+            jika b[0] != 3 atau b[6] != 0 maka kembali 0 akhir
+            a6_konst(12, b[5], u)
+        akhir
+    akhir
+    a6_alamat(a, 3)
+    angka64 p = 16
+    jika A6_label != 0 maka
+        rk_catat(A6_label, A6_jarak, 6, RK_kode - RK_kode0)
+        a6_w(0x91000000 + 16 * 33)
+    selain
+        jika A6_indeks >= 0 maka
+            a6_w(0x8B000000 + A6_indeks * 0x10000 + A6_skala * 1024 + A6_dasar * 32 + 16)
+        selain
+            jika A6_jarak == 0 maka p = A6_dasar selain a6_tambah(16, A6_dasar, A6_jarak, 8, 0) akhir
+        akhir
+    akhir
+    // ulang: ldaxr x9, [p] ; hitung x10 ; stlxr w11, x10, [p] ; cbnz w11, ulang
+    a6_w(0x885FFC00 + besar + p * 32 + 9)
+    angka64 tulis_ = 10
+    angka64 mundur = 3
+    jika kelas == 41 maka
+        tulis_ = m
+        mundur = 2
+    selain
+        angka64 op = 0x0B000000
+        jika kelas == 7 dan kode == 1 maka op = 0x4B000000 akhir
+        jika kelas == 1 maka
+            jika kode == 2 atau kode == 3 atau kode == 7 maka kembali 0 akhir
+            jika kode == 1 maka op = 0x2A000000 akhir
+            jika kode == 4 maka op = 0x0A000000 akhir
+            jika kode == 5 maka op = 0x4B000000 akhir
+            jika kode == 6 maka op = 0x4A000000 akhir
+        akhir
+        a6_3(op + a6_sf(u), 10, 9, m)
+    akhir
+    a6_w(0x8800FC00 + besar + 11 * 0x10000 + p * 32 + tulis_)
+    a6_w(0x35000000 + bitAND(0 - mundur, 0x7FFFF) * 32 + 11)
+    a6_w(0xD5033BBF)
+    A6_bendera = 0
+    jika kelas == 41 atau kelas == 44 maka kembali a6_salin_reg(m, 9, u) akhir
+    kembali a6_uji(10, u, 9)
+}
+
+tak_aman fungsi a6_teks(angka64 kode, angka64 berkali) -> angka64 {
+    // rep movsb/movsq/stosb/stosq dan yang tanpa rep. rdi = x0, rsi = x1, rcx = x6, rax = x8.
+    // Bendera tidak boleh berubah, jadi semua cabangnya cbz/cbnz
+    angka64 lebar = 0
+    jika kode > 255 maka
+        lebar = 3
+        kode = bitAND(bitKanan(kode, 8), 255) - 1
+    akhir
+    angka64 n = bitKiri(1, lebar)
+    angka64 z = lebar * 0x40000000
+    // bentuk post-index: ldr/str t, [r], #n
+    angka64 muat = 0x38400400 + z + n * 0x1000 + 1 * 32 + 9
+    angka64 simpan = 0x38000400 + z + n * 0x1000 + 9
+    jika kode == 0xAA maka simpan = simpan - 9 + 8 akhir
+    jika berkali == 0 maka
+        jika kode == 0xAC maka
+            a6_w(muat)
+            jika lebar == 3 maka kembali a6_salin_reg(8, 9, 8) akhir
+            kembali a6_w(0xB3401C00 + 9 * 32 + 8)
+        akhir
+        jika kode == 0xA4 maka a6_w(muat) akhir
+        kembali a6_w(simpan)
+    akhir
+    jika kode == 0xAC maka kembali 0 akhir
+    angka64 pecah = 4 - lebar + 1
+    jika kode == 0xAA maka
+        // kelompok 32 byte: x9 = isi 8 byte penuh
+        angka64 isi_ = 8
+        jika lebar == 0 maka
+            // byte al diulang 8 kali
+            a6_w(0x92401C00 + 8 * 32 + 9)
+            a6_konst(10, 0x0101010101010101, 8)
+            a6_w(0x9B007C00 + 10 * 0x10000 + 9 * 32 + 9)
+            isi_ = 9
+        akhir
+        a6_geser_kanan(17, 6, pecah, 8, 0)
+        a6_w(0xB4000000 + 5 * 32 + 17)
+        a6_w(0xA8810000 + isi_ * 1024 + 0 * 32 + isi_)
+        a6_w(0xA8810000 + isi_ * 1024 + 0 * 32 + isi_)
+        a6_tambah(17, 17, 1, 8, 2)
+        a6_w(0xB5000000 + bitAND(0 - 3, 0x7FFFF) * 32 + 17)
+    selain
+        // kelompok 32 byte, hanya bila tujuan tidak menindih 32 byte di depan asal
+        a6_3(0xCB000000, 17, 0, 1)
+        a6_geser_kanan(17, 17, 5, 8, 0)
+        a6_w(0xB4000000 + 8 * 32 + 17)
+        a6_geser_kanan(17, 6, pecah, 8, 0)
+        a6_w(0xB4000000 + 6 * 32 + 17)
+        // ldp q16, q17, [x1], #32 ; stp q16, q17, [x0], #32
+        a6_w(0xACC10000 + 17 * 1024 + 1 * 32 + 16)
+        a6_w(0xAC810000 + 17 * 1024 + 0 * 32 + 16)
+        a6_tambah(17, 17, 1, 8, 2)
+        a6_w(0xB5000000 + bitAND(0 - 3, 0x7FFFF) * 32 + 17)
+        // sisa: x6 = x6 mod kelompok
+        a6_w(0x92400000 + (pecah - 1) * 1024 + 6 * 33)
+    akhir
+    jika kode == 0xAA maka a6_w(0x92400000 + (pecah - 1) * 1024 + 6 * 33) akhir
+    // sisanya satu per satu
+    jika kode == 0xAA maka
+        a6_w(0xB4000000 + 4 * 32 + 6)
+        a6_w(simpan)
+        a6_tambah(6, 6, 1, 8, 2)
+        kembali a6_w(0xB5000000 + bitAND(0 - 2, 0x7FFFF) * 32 + 6)
+    akhir
+    a6_w(0xB4000000 + 5 * 32 + 6)
+    a6_w(muat)
+    a6_w(simpan)
+    a6_tambah(6, 6, 1, 8, 2)
+    kembali a6_w(0xB5000000 + bitAND(0 - 3, 0x7FFFF) * 32 + 6)
+}
+
+// pecahan dan vektor
+
+tak_aman fungsi a6_vek(penunjuk<angka64> o, angka64 ukuran, angka64 bantu) -> angka64 {
+    // register vektor yang memuat operan (ukuran 2^n byte); -1 bila bukan xmm atau memori
+    jika o[0] == 1 maka
+        jika o[3] != 1 maka kembali 0 - 1 akhir
+        kembali o[2]
+    akhir
+    jika o[0] != 2 maka kembali 0 - 1 akhir
+    a6_alamat(o, ukuran)
+    a6_ls(ukuran, 17, bantu)
+    kembali bantu
+}
+
+tak_aman fungsi a6_gabung_atas(angka64 kelas, angka64 kode, angka64 d) -> angka64 {
+    // Hitungan skalar x86 tidak menyentuh sisa register, ARM64 menolkannya. Codegen tidak pernah memakai
+    // sisa itu; kode di asm { } mungkin. Hasilnya sudah ada di v17, tinggal disisipkan ke bagian bawah d
+    jika kelas == 21 dan bitAND(kode, 255) != 0x5A maka kembali a6_w(0x6E040400 + 17 * 32 + d) akhir
+    jika kelas == 20 dan bitAND(kode, 255) == 0x5A maka kembali a6_w(0x6E040400 + 17 * 32 + d) akhir
+    kembali a6_w(0x6E080400 + 17 * 32 + d)
+}
+
+tak_aman fungsi a6_aritmetika(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    // kelas 20 (double), 21 (float), 22 (16 byte)
+    jika a[0] != 1 atau a[3] != 1 maka kembali 0 akhir
+    angka64 d = a[2]
+    angka64 ukuran = 3
+    jika kelas == 21 maka ukuran = 2 akhir
+    jika kelas == 22 maka ukuran = 4 akhir
+    angka64 byte_ = bitAND(kode, 255)
+    // xorpd r, r dan pxor r, r: nol
+    jika kelas == 22 dan b[0] == 1 dan b[2] == d dan (byte_ == 0x57 atau byte_ == 0xEF) maka kembali a6_w(0x6F00E400 + d) akhir
+    angka64 m = a6_vek(b, ukuran, 16)
+    jika m < 0 maka kembali 0 akhir
+    angka64 nm = m * 0x10000 + d * 33
+    jika kelas == 22 maka
+        // dua double atau 16 byte sekaligus
+        jika kode >= 0x66030000 maka
+            jika byte_ == 0 maka
+                // pshufb: indeks dengan bit 7 menghasilkan 0; tbl sudah begitu untuk indeks di atas 15
+                a6_w(0x4F04E5F1)
+                a6_w(0x4E201C00 + m * 0x10000 + 17 * 32 + 17)
+                kembali a6_w(0x4E000000 + 17 * 0x10000 + d * 33)
+            akhir
+            // AES: aese/aesd meng-xor kunci di awal, aesenc/aesdec di akhir, jadi dipakai kunci nol
+            jika byte_ == 0xDB maka kembali a6_w(0x4E287800 + m * 32 + d) akhir
+            a6_w(0x6F00E411)
+            jika m == d maka
+                a6_w(0x4EA01C00 + m * 0x10000 + m * 32 + 16)
+                m = 16
+            akhir
+            jika byte_ <= 0xDD maka a6_w(0x4E284800 + 17 * 32 + d) selain a6_w(0x4E285800 + 17 * 32 + d) akhir
+            jika byte_ == 0xDC maka a6_w(0x4E286800 + d * 33) akhir
+            jika byte_ == 0xDE maka a6_w(0x4E287800 + d * 33) akhir
+            kembali a6_w(0x6E201C00 + m * 0x10000 + d * 33)
+        akhir
+        jika byte_ == 0x54 atau byte_ == 0xDB maka kembali a6_w(0x4E201C00 + nm) akhir
+        // andnpd: d = m dan bukan d
+        jika byte_ == 0x55 maka kembali a6_w(0x4E601C00 + d * 0x10000 + m * 32 + d) akhir
+        jika byte_ == 0x56 atau byte_ == 0xEB maka kembali a6_w(0x4EA01C00 + nm) akhir
+        jika byte_ == 0x57 atau byte_ == 0xEF maka kembali a6_w(0x6E201C00 + nm) akhir
+        jika byte_ == 0x58 maka kembali a6_w(0x4E60D400 + nm) akhir
+        jika byte_ == 0x59 maka kembali a6_w(0x6E60DC00 + nm) akhir
+        jika byte_ == 0x5C maka kembali a6_w(0x4EE0D400 + nm) akhir
+        jika byte_ == 0x5E maka kembali a6_w(0x6E60FC00 + nm) akhir
+        jika byte_ >= 0x74 dan byte_ <= 0x76 maka kembali a6_w(0x6E208C00 + (byte_ - 0x74) * 0x400000 + nm) akhir
+        jika byte_ == 0x14 atau byte_ == 0x6C maka kembali a6_w(0x4EC03800 + nm) akhir
+        jika byte_ == 0x15 atau byte_ == 0x6D maka kembali a6_w(0x4EC07800 + nm) akhir
+        jika byte_ >= 0xFC maka kembali a6_w(0x4E208400 + (byte_ - 0xFC) * 0x400000 + nm) akhir
+        jika byte_ == 0xD4 maka kembali a6_w(0x4EE08400 + nm) akhir
+        kembali 0
+    akhir
+    angka64 t = 0x400000
+    jika kelas == 21 maka t = 0 akhir
+    jika byte_ == 0x2E atau byte_ == 0x2F maka
+        A6_bendera = 7
+        kembali a6_w(0x1E202000 + t + m * 0x10000 + d * 32)
+    akhir
+    jika A6_urut == 1 maka
+        a6_skalar(byte_, t, 17, d, m)
+        kembali a6_gabung_atas(kelas, kode, d)
+    akhir
+    kembali a6_skalar(byte_, t, d, d, m)
+}
+
+tak_aman fungsi a6_skalar(angka64 byte_, angka64 t, angka64 d, angka64 n, angka64 m) -> angka64 {
+    // d = n op m; t = 0x400000 untuk double, 0 untuk float
+    angka64 nm = m * 0x10000 + n * 32 + d
+    jika byte_ == 0x51 maka kembali a6_w(0x1E21C000 + t + m * 32 + d) akhir
+    jika byte_ == 0x58 maka kembali a6_w(0x1E202800 + t + nm) akhir
+    jika byte_ == 0x59 maka kembali a6_w(0x1E200800 + t + nm) akhir
+    jika byte_ == 0x5C maka kembali a6_w(0x1E203800 + t + nm) akhir
+    jika byte_ == 0x5E maka kembali a6_w(0x1E201800 + t + nm) akhir
+    // cvtsd2ss dan cvtss2sd
+    jika byte_ == 0x5A dan t != 0 maka kembali a6_w(0x1E624000 + m * 32 + d) akhir
+    jika byte_ == 0x5A maka kembali a6_w(0x1E22C000 + m * 32 + d) akhir
+    jika byte_ == 0x5D atau byte_ == 0x5F maka
+        // minsd a, b = a < b ? a : b, juga untuk NaN dan nol bertanda. Tidak menyentuh bendera
+        // fcmgt d18, m, n (min) atau n, m (max); lalu bsl
+        jika byte_ == 0x5D maka
+            a6_w(0x7EA0E400 + t + n * 0x10000 + m * 32 + 18)
+        selain
+            a6_w(0x7EA0E400 + t + m * 0x10000 + n * 32 + 18)
+        akhir
+        a6_w(0x2E601C00 + m * 0x10000 + n * 32 + 18)
+        kembali a6_w(0x1E604000 + 18 * 32 + d)
+    akhir
+    kembali 0
+}
+
+tak_aman fungsi a6_pindah_vek(angka64 kelas, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    // movsd movss movapd movdqa movq movd (23..28)
+    angka64 ukuran = 4
+    jika kelas == 23 atau kelas == 27 maka ukuran = 3 akhir
+    jika kelas == 24 atau kelas == 28 maka ukuran = 2 akhir
+    jika a[0] == 1 dan a[3] == 1 maka
+        jika b[0] == 2 maka
+            a6_alamat(b, ukuran)
+            kembali a6_ls(ukuran, 17, a[2])
+        akhir
+        jika b[0] != 1 maka kembali 0 akhir
+        jika b[3] == 1 maka
+            jika ukuran == 4 maka kembali a6_w(0x4EA01C00 + b[2] * 0x10000 + b[2] * 32 + a[2]) akhir
+            jika kelas == 27 maka kembali a6_w(0x1E604000 + b[2] * 32 + a[2]) akhir
+            // movsd dan movss antarregister hanya mengganti bagian bawah
+            jika kelas == 23 maka kembali a6_w(0x6E080400 + b[2] * 32 + a[2]) akhir
+            jika kelas == 24 maka kembali a6_w(0x6E040400 + b[2] * 32 + a[2]) akhir
+            kembali 0
+        akhir
+        jika kelas == 27 maka kembali a6_w(0x9E670000 + a6_r(b[2]) * 32 + a[2]) akhir
+        jika kelas == 28 maka kembali a6_w(0x1E270000 + a6_r(b[2]) * 32 + a[2]) akhir
+        kembali 0
+    akhir
+    jika b[0] != 1 atau b[3] != 1 maka kembali 0 akhir
+    jika a[0] == 2 maka
+        a6_alamat(a, ukuran)
+        kembali a6_ls(ukuran, 16, b[2])
+    akhir
+    jika a[0] != 1 maka kembali 0 akhir
+    jika kelas == 27 maka kembali a6_w(0x9E660000 + b[2] * 32 + a6_r(a[2])) akhir
+    jika kelas == 28 maka kembali a6_w(0x1E260000 + b[2] * 32 + a6_r(a[2])) akhir
+    kembali 0
+}
+
+tak_aman fungsi a6_ubah(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    // cvtsi2sd (29), cvttsd2si dan cvtsd2si (30), pmovmskb (31)
+    jika kelas == 29 maka
+        jika a[0] != 1 atau a[3] != 1 maka kembali 0 akhir
+        angka64 r = a6_isi(b, b[1], 9)
+        jika A6_urut == 1 maka
+            a6_w(0x1E620000 + a6_sf(b[1]) + r * 32 + 17)
+            kembali a6_gabung_atas(29, 0, a[2])
+        akhir
+        kembali a6_w(0x1E620000 + a6_sf(b[1]) + r * 32 + a[2])
+    akhir
+    jika a[0] != 1 atau a[3] != 0 maka kembali 0 akhir
+    angka64 d = a6_r(a[2])
+    jika kelas == 30 maka
+        angka64 m = a6_vek(b, 3, 16)
+        jika m < 0 maka kembali 0 akhir
+        // x86 menghasilkan 0x8000... untuk NaN dan yang tidak muat; ARM64 menjepit ke batasnya.
+        // fcmgt d17, d18 (2^63 atau 2^31), m: semua bit 1 bila m kurang dari batas atas dan bukan NaN
+        angka64 k = 0x1E780000
+        jika bitAND(kode, 1) == 1 maka k = 0x1E600000 akhir
+        jika a[1] == 8 maka a6_w(0xD2E87C00 + 9) selain a6_w(0xD2E83C00 + 9) akhir
+        a6_w(0x9E670000 + 9 * 32 + 18)
+        a6_w(0x7EE0E400 + m * 0x10000 + 18 * 32 + 17)
+        // cvtsd2si membulatkan ke genap terdekat, sama dengan fcvtns
+        a6_w(k + a6_sf(a[1]) + m * 32 + 9)
+        a6_w(0x9E660000 + 17 * 32 + 10)
+        angka64 sf = a6_sf(a[1])
+        a6_3(0x0A000000 + sf, 9, 9, 10)
+        a6_3(0x2A2003E0 + sf, 10, 0, 10)
+        // and x10, x10, #0x8000...
+        jika a[1] == 8 maka a6_w(0x92410000 + 10 * 33) selain a6_w(0x12010000 + 10 * 33) akhir
+        kembali a6_3(0x2A000000 + sf, d, 9, 10)
+    akhir
+    jika b[0] != 1 atau b[3] != 1 maka kembali 0 akhir
+    // bit teratas setiap byte dikumpulkan: and dengan 1, 2, 4 ... 128 lalu dijumlahkan berpasangan
+    a6_konst(9, 0x8040201008040201, 8)
+    a6_w(0x4E080C00 + 9 * 32 + 16)
+    a6_w(0x4E20A800 + b[2] * 32 + 17)
+    a6_w(0x4E201C00 + 16 * 0x10000 + 17 * 33)
+    a6_w(0x4E20BC00 + 17 * 0x10000 + 17 * 33)
+    a6_w(0x4E20BC00 + 17 * 0x10000 + 17 * 33)
+    a6_w(0x4E20BC00 + 17 * 0x10000 + 17 * 33)
+    kembali a6_w(0x0E023C00 + 17 * 32 + d)
+}
+
+tak_aman fungsi a6_acak(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
+    // aeskeygenassist pclmulqdq pshufd palignr (47), geseran dengan angka (48)
+    penunjuk<angka64> c = b + 8
+    jika a[0] != 1 atau a[3] != 1 maka kembali 0 akhir
+    angka64 d = a[2]
+    angka64 byte_ = bitAND(kode, 255)
+    angka64 i = 0
+    jika kelas == 48 maka
+        jika b[0] != 3 atau b[6] != 0 maka kembali 0 akhir
+        angka64 g = b[5]
+        angka64 nomor = bitAND(bitKanan(kode, 20), 7)
+        jika g < 0 maka kembali 0 akhir
+        jika nomor == 3 atau nomor == 7 maka
+            // psrldq, pslldq: geser byte lewat ext dengan nol
+            jika g > 15 maka kembali a6_w(0x6F00E400 + d) akhir
+            jika g == 0 maka kembali 1 akhir
+            a6_w(0x6F00E411)
+            jika nomor == 3 maka kembali a6_w(0x6E000000 + 17 * 0x10000 + g * 2048 + d * 33) akhir
+            kembali a6_w(0x6E000000 + d * 0x10000 + (16 - g) * 2048 + 17 * 32 + d)
+        akhir
+        angka64 lebar = 64
+        jika byte_ == 0x72 maka lebar = 32 akhir
+        jika g >= lebar maka kembali a6_w(0x6F00E400 + d) akhir
+        jika g == 0 maka kembali 1 akhir
+        jika nomor == 2 maka kembali a6_w(0x6F000400 + (lebar * 2 - g) * 0x10000 + d * 33) akhir
+        kembali a6_w(0x4F005400 + (lebar + g) * 0x10000 + d * 33)
+    akhir
+    jika c[0] != 3 atau c[6] != 0 maka kembali 0 akhir
+    angka64 v = c[5]
+    jika byte_ == 0x44 maka
+        // pclmulqdq: bit 0 memilih separuh a, bit 4 separuh b
+        angka64 m = a6_vek(b, 4, 16)
+        jika m < 0 maka kembali 0 akhir
+        a6_w(0x5E080400 + bitAND(v, 1) * 0x100000 + d * 32 + 17)
+        a6_w(0x5E080400 + bitAND(bitKanan(v, 4), 1) * 0x100000 + m * 32 + 18)
+        kembali a6_w(0x0EE0E000 + 18 * 0x10000 + 17 * 32 + d)
+    akhir
+    angka64 s = a6_vek(b, 4, 16)
+    jika s < 0 maka kembali 0 akhir
+    jika byte_ == 0x70 maka
+        // pshufd: empat ins ke v17
+        selama i < 4 {
+            a6_w(0x6E040400 + i * 0x80000 + bitAND(bitKanan(v, i * 2), 3) * 0x2000 + s * 32 + 17)
+            i += 1
+        }
+        kembali a6_w(0x4EA01C00 + 17 * 0x10000 + 17 * 32 + d)
+    akhir
+    jika byte_ == 0x0F maka
+        jika v > 15 maka kembali 0 akhir
+        kembali a6_w(0x6E000000 + d * 0x10000 + v * 2048 + s * 32 + d)
+    akhir
+    jika byte_ != 0xDF maka kembali 0 akhir
+    // aeskeygenassist: SubWord kata 1 dan 3. aese atas empat kata yang sama tidak terpengaruh ShiftRows
+    a6_w(0x6F00E413)
+    a6_w(0x4E0C0400 + s * 32 + 17)
+    a6_w(0x4E1C0400 + s * 32 + 18)
+    a6_w(0x4E284800 + 19 * 32 + 17)
+    a6_w(0x4E284800 + 19 * 32 + 18)
+    // hasil: [SubWord(k1), RotWord(SubWord(k1)) ^ v, SubWord(k3), RotWord(SubWord(k3)) ^ v]
+    a6_w(0x1E260000 + 17 * 32 + 9)
+    a6_w(0x1E260000 + 18 * 32 + 10)
+    a6_w(0x4E041C00 + 9 * 32 + d)
+    a6_w(0x13800000 + 9 * 0x10000 + 8 * 1024 + 9 * 33)
+    a6_konst(11, v, 4)
+    a6_3(0x4A000000, 9, 9, 11)
+    a6_w(0x4E0C1C00 + 9 * 32 + d)
+    a6_w(0x4E141C00 + 10 * 32 + d)
+    a6_w(0x13800000 + 10 * 0x10000 + 8 * 1024 + 10 * 33)
+    a6_3(0x4A000000, 10, 10, 11)
+    kembali a6_w(0x4E1C1C00 + 10 * 32 + d)
+}
+
+// x87: 80 bit, tidak ada padanannya di ARM64. Dikerjakan rutin __x7_* dengan bilangan bulat (lihat a6_x87)
+
+tak_aman fungsi a6_x7(teks nama, penunjuk<angka64> o) -> angka64 {
+    // panggil rutin dengan rax = alamat operan memori; semua register tetap
+    jika o[0] == 2 maka
+        a6_alamat(o, 0)
+        jika A6_label != 0 maka
+            rk_catat(A6_label, A6_jarak, 6, RK_kode - RK_kode0)
+            a6_w(0x91000000 + 16 * 33)
+        selain
+            jika A6_indeks >= 0 maka
+                a6_w(0x8B000000 + A6_indeks * 0x10000 + A6_skala * 1024 + A6_dasar * 32 + 16)
+            selain
+                a6_tambah(16, A6_dasar, A6_jarak, 8, 0)
+            akhir
+        akhir
+        // str x8, [x20, #-8]! ; mov x8, x16
+        a6_w(0xF81F8E88)
+        a6_salin_reg(8, 16, 8)
+        a6_panggil_nama(nama)
+        a6_w(0xF8408688)
+    selain
+        a6_panggil_nama(nama)
+    akhir
+    A6_bendera = 0
+    kembali 1
+}
+
+tak_aman fungsi a6_x7_kata(teks nama, angka64 opc, angka64 t) -> angka64 {
+    // muat (1) atau simpan (0) kata 16 bit milik x87 di label `nama`
+    penunjuk<angka8> p = alamat(nama)
+    rk_baca_kata(alamat(p))
+    angka64 e_ = RK_kata
+    a6_catat_label(16, e_, 0)
+    rk_catat(e_, 0, 9, RK_kode - RK_kode0)
+    kembali a6_w(0x79000000 + opc * 0x400000 + 16 * 32 + t)
+}
+
+tak_aman fungsi a6_x87(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, angka64 n) -> angka64 {
+    jika kelas == 35 maka
+        jika a[0] == 1 maka
+            jika a[3] != 2 maka kembali 0 akhir
+            jika kode == 0 dan a[2] == 0 maka kembali a6_x7("__x7_fld0", a) akhir
+            jika kode == 0 dan a[2] == 1 maka kembali a6_x7("__x7_fld1st", a) akhir
+            jika kode == 1 dan a[2] == 0 maka kembali a6_x7("__x7_buang", a) akhir
+            jika kode == 1 dan a[2] == 1 maka kembali a6_x7("__x7_fstp1", a) akhir
+            kembali 0
+        akhir
+        jika kode == 0 dan a[1] == 8 maka kembali a6_x7("__x7_fldq", a) akhir
+        jika kode == 0 dan a[1] == 10 maka kembali a6_x7("__x7_fldt", a) akhir
+        jika kode == 1 dan a[1] == 8 maka kembali a6_x7("__x7_fstpq", a) akhir
+        jika kode == 1 dan a[1] == 10 maka kembali a6_x7("__x7_fstpt", a) akhir
+        jika kode == 2 dan a[1] == 8 maka kembali a6_x7("__x7_fildq", a) akhir
+        jika kode == 3 dan a[1] == 8 maka kembali a6_x7("__x7_fistpq", a) akhir
+        jika kode == 3 dan a[1] == 4 maka kembali a6_x7("__x7_fistpd", a) akhir
+        kembali 0
+    akhir
+    jika kelas == 36 maka
+        // fldcw (5), fnstcw (7)
+        jika kode == 5 maka
+            a6_muat(9, a, 2)
+            kembali a6_x7_kata("__x7_cw", 0, 9)
+        akhir
+        a6_x7_kata("__x7_cw", 1, 9)
+        kembali a6_simpan(9, a, 2)
+    akhir
+    jika kelas == 37 maka
+        a6_x7_kata("__x7_sw", 1, 9)
+        kembali a6_sisip(a, 9)
+    akhir
+    jika kelas == 40 dan (n == 0 atau (n == 1 dan a[2] == 1)) maka
+        a[0] = 0
+        kembali a6_x7("__x7_fxch", a)
+    akhir
+    jika n != 2 maka kembali 0 akhir
+    jika kelas == 38 dan a[2] == 1 maka
+        jika kode == 0xC0DE maka kembali a6_x7("__x7_faddp", a) akhir
+        jika kode == 0xC8DE maka kembali a6_x7("__x7_fmulp", a) akhir
+        jika kode == 0xF8DE maka kembali a6_x7("__x7_fdivp", a) akhir
+        jika kode == 0xE8DE maka kembali a6_x7("__x7_fsubp", a) akhir
+        kembali 0
+    akhir
+    jika kelas == 39 dan a[2] == 0 dan b[2] == 1 dan bitAND(kode, 255) == 0xDF maka
+        // hasilnya 0, 1, atau 2 di x9: kurang, sama, lebih. Dibandingkan dengan 1 sebagai bilangan tak bertanda
+        a6_x7("__x7_fcomip", a)
+        a6_x7_kata("__x7_banding", 1, 9)
+        A6_bendera = 1
+        kembali a6_tambah(31, 9, 1, 8, 3)
+    akhir
+    jika kelas == 39 dan a[2] == 1 dan b[2] == 0 dan kode == 0xE0D8 maka kembali a6_x7("__x7_fsub1", a) akhir
+    kembali 0
+}
+
+tak_aman fungsi a6_tanpa_operan(angka64 kode, penunjuk<angka64> o) -> angka64 {
+    o[0] = 0
+    jika kode == 0xC3 maka
+        a6_w(0xF840869E)
+        kembali a6_w(0xD65F03C0)
+    akhir
+    jika kode == 0xC9 maka
+        // leave
+        a6_salin_reg(20, 29, 8)
+        kembali a6_w(0xF840869D)
+    akhir
+    jika kode == 0x050F maka
+        a6_panggil_nama("__a6_sys")
+        A6_bendera = 0
+        kembali 1
+    akhir
+    jika kode == 0x0B0F maka kembali a6_w(0) akhir
+    jika kode == 0xA20F maka
+        a6_panggil_nama("__a6_cpuid")
+        A6_bendera = 0
+        kembali 1
+    akhir
+    jika kode == 0x310F maka
+        // rdtsc: penghitung waktu virtual, separuh bawah di eax dan separuh atas di edx
+        a6_w(0xD53BE040 + 9)
+        a6_geser_kanan(2, 9, 32, 8, 0)
+        kembali a6_salin_reg(8, 9, 4)
+    akhir
+    jika kode == 0x90F3 maka kembali a6_w(0xD503203F) akhir
+    jika kode == 0x90 maka kembali a6_w(0xD503201F) akhir
+    jika kode == 0x9948 maka kembali a6_geser_kanan(2, 8, 63, 8, 1) akhir
+    jika kode == 0x99 maka kembali a6_geser_kanan(2, 8, 31, 4, 1) akhir
+    // cdqe, cwde
+    jika kode == 0x9848 maka kembali a6_w(0x93407C00 + 8 * 33) akhir
+    jika kode == 0x98 maka kembali a6_w(0x13003C00 + 8 * 33) akhir
+    // cld: arah selalu maju
+    jika kode == 0xFC maka kembali 1 akhir
+    jika kode == 0xE0D9 maka kembali a6_x7("__x7_fchs", o) akhir
+    jika kode == 0xE1D9 maka kembali a6_x7("__x7_fabs", o) akhir
+    jika kode == 0xE8D9 maka kembali a6_x7("__x7_satu", o) akhir
+    jika kode == 0xECD9 maka kembali a6_x7("__x7_lg2", o) akhir
+    jika kode == 0xEDD9 maka kembali a6_x7("__x7_ln2", o) akhir
+    jika kode == 0xF0D9 maka kembali a6_x7("__x7_f2xm1", o) akhir
+    jika kode == 0xF1D9 maka kembali a6_x7("__x7_fyl2x", o) akhir
+    jika kode == 0xF8D9 maka kembali a6_x7("__x7_fprem", o) akhir
+    jika kode == 0xFCD9 maka kembali a6_x7("__x7_frndint", o) akhir
+    jika kode == 0xFDD9 maka kembali a6_x7("__x7_fscale", o) akhir
+    jika kode == 0xFED9 maka kembali a6_x7("__x7_fsin", o) akhir
+    jika kode == 0xFFD9 maka kembali a6_x7("__x7_fcos", o) akhir
+    jika kode == 0xE2DB maka kembali a6_x7_kata("__x7_sw", 0, 31) akhir
+    kembali 0
+}
+
+// satu baris
+
+tak_aman fungsi a6_baris(angka64 kelas, angka64 kode, penunjuk<angka64> a, angka64 n, angka64 awalan, angka64 p) -> angka64 {
+    // awalan: 0 tanpa, 1 lock, 2 rep. p: akhir baris ini, untuk melihat siapa yang membaca benderanya
+    penunjuk<angka64> b = a + 8
+    A6_perlu = 0
+    jika kelas == 1 atau kelas == 3 atau (kelas >= 4 dan kelas <= 7) atau kelas == 16 atau kelas == 44 maka
+        penunjuk<angka8> pp = p
+        A6_perlu = a6_intip(pp)
+    akhir
+    jika kelas == 34 maka kembali 0 akhir
+    jika awalan == 2 maka
+        jika kelas != 33 maka kembali 0 akhir
+        kembali a6_teks(kode, 1)
+    akhir
+    jika awalan == 1 maka
+        jika n < 1 atau a[0] != 2 maka kembali 0 akhir
+        kembali a6_atom(kelas, kode, a, b, 1)
+    akhir
+    jika kelas == 32 maka kembali a6_tanpa_operan(kode, a) akhir
+    jika kelas == 33 maka kembali a6_teks(kode, 0) akhir
+    jika kelas == 40 maka kembali a6_x87(kelas, kode, a, b, n) akhir
+    jika n == 0 maka kembali 0 akhir
+    angka64 u = a[1]
+    jika kelas == 1 maka
+        jika n != 2 maka kembali 0 akhir
+        kembali a6_hitung(kode, a, b)
+    akhir
+    jika kelas == 2 maka
+        jika n != 2 atau (a[0] == 1 dan a[3] != 0 dan a[3] != 3) maka kembali 0 akhir
+        jika b[0] == 1 dan b[3] != 0 dan b[3] != 3 maka kembali 0 akhir
+        kembali a6_mov(a, b)
+    akhir
+    jika kelas == 3 maka
+        jika n != 2 maka kembali 0 akhir
+        kembali a6_hitung(8, a, b)
+    akhir
+    jika kelas == 4 maka
+        jika n != 2 maka kembali 0 akhir
+        kembali a6_geser(kode, a, b)
+    akhir
+    jika kelas == 5 maka
+        jika n != 1 maka kembali 0 akhir
+        kembali a6_satu(kode, a)
+    akhir
+    jika kelas == 6 maka kembali a6_kali(a, b, n) akhir
+    jika kelas == 7 maka
+        // inc, dec: CF tidak berubah, jadi syarat yang membaca CF tidak bisa dijawab
+        jika n != 1 atau a[0] == 3 maka kembali 0 akhir
+        b[0] = 3
+        b[1] = 0
+        b[5] = 1
+        b[6] = 0
+        angka64 jadi = a6_hitung(kode * 5, a, b)
+        jika A6_bendera != 0 maka A6_bendera = 4 akhir
+        kembali jadi
+    akhir
+    jika kelas == 8 maka
+        jika n != 1 atau (a[0] != 3 dan u != 8) maka kembali 0 akhir
+        angka64 r = a6_isi(a, 8, 9)
+        jika a[0] == 3 dan a[6] != 0 maka kembali 0 akhir
+        // str dengan penulisan balik tidak boleh menyimpan register dasarnya sendiri
+        jika r == 20 maka
+            a6_salin_reg(9, 20, 8)
+            r = 9
+        akhir
+        kembali a6_w(0xF81F8E80 + r)
+    akhir
+    jika kelas == 9 maka
+        jika n != 1 atau u != 8 maka kembali 0 akhir
+        jika a[0] == 1 maka
+            jika a[2] == 4 maka kembali a6_w(0xF9400294) akhir
+            kembali a6_w(0xF8408680 + a6_r(a[2]))
+        akhir
+        a6_w(0xF8408689)
+        kembali a6_simpan(9, a, 8)
+    akhir
+    jika kelas == 10 maka
+        jika n != 1 atau a[0] != 3 atau a[6] == 0 atau a[5] != 0 maka kembali 0 akhir
+        angka64 c = a6_syarat(kode)
+        jika c < 0 maka kembali 0 akhir
+        jika c < 100 maka kembali a6_lompat(a[6], c) akhir
+        kembali a6_lompat_gabungan(a[6], c)
+    akhir
+    jika kelas == 11 atau kelas == 12 maka
+        jika n != 1 maka kembali 0 akhir
+        jika a[0] == 3 maka
+            jika a[6] == 0 atau a[5] != 0 maka kembali 0 akhir
+            jika kelas == 12 maka kembali a6_panggil(a[6]) akhir
+            A6_bendera = 0
+            kembali a6_lompat(a[6], 14)
+        akhir
+        angka64 t = a6_isi(a, 8, 9)
+        jika kelas == 11 maka
+            A6_bendera = 0
+            kembali a6_w(0xD61F0000 + t * 32)
+        akhir
+        a6_w(0x1000007E)
+        a6_w(0xF81F8E9E)
+        A6_bendera = 10
+        kembali a6_w(0xD63F0000 + t * 32)
+    akhir
+    jika kelas == 13 maka
+        jika n != 2 atau a[0] != 1 atau u < 4 atau b[0] == 3 maka kembali 0 akhir
+        angka64 cc = a6_syarat(kode)
+        jika cc < 0 maka kembali 0 akhir
+        angka64 s = a6_isi(b, u, 9)
+        kembali a6_pilih(a6_r(a[2]), s, a6_r(a[2]), cc, a6_sf(u))
+    akhir
+    jika kelas == 14 maka
+        jika n != 1 atau u != 1 maka kembali 0 akhir
+        angka64 cs = a6_syarat(kode)
+        jika cs < 0 maka kembali 0 akhir
+        a6_konst(9, 1, 4)
+        a6_pilih(9, 9, 31, cs, 0)
+        jika a[0] == 2 maka kembali a6_simpan(9, a, 1) akhir
+        kembali a6_sisip(a, 9)
+    akhir
+    jika n == 1 maka
+        jika kelas == 42 maka
+            jika a[0] != 1 atau u < 4 maka kembali 0 akhir
+            angka64 rb = a6_r(a[2])
+            jika u == 8 maka kembali a6_w(0xDAC00C00 + rb * 33) akhir
+            kembali a6_w(0x5AC00800 + rb * 33)
+        akhir
+        jika kelas == 43 maka
+            jika a[0] != 2 maka kembali 0 akhir
+            // bendera pecahan: IOC DZC OFC UFC IXC (bit 0..4) = IE ZE OE UE PE (bit 0, 2..5)
+            jika kode == 2 maka
+                a6_muat(9, a, 4)
+                // hanya keadaan bawaan (0x1F80) yang dikenal: bendera saja yang diatur
+                a6_w(0x12000000 + 9 * 32 + 10)
+                a6_geser_kanan(9, 9, 1, 4, 0)
+                a6_w(0x121F0C00 + 9 * 33)
+                a6_3(0x2A000000, 9, 9, 10)
+                kembali a6_w(0xD51B4420 + 9)
+            akhir
+            a6_w(0xD53B4420 + 9)
+            a6_w(0x12000000 + 9 * 32 + 10)
+            a6_w(0x121F0C00 + 9 * 33)
+            a6_w(0x2A000000 + 9 * 0x10000 + 1024 + 10 * 32 + 9)
+            a6_konst(10, 0x1F80, 4)
+            a6_3(0x2A000000, 9, 9, 10)
+            kembali a6_simpan(9, a, 4)
+        akhir
+        // prefetch: petunjuk saja
+        jika kelas == 46 maka kembali 1 akhir
+        jika kelas == 35 atau kelas == 36 atau kelas == 37 maka kembali a6_x87(kelas, kode, a, b, n) akhir
+        kembali 0
+    akhir
+    jika kelas == 15 maka kembali a6_bit(kode, a, b) akhir
+    jika kelas == 16 maka kembali a6_cari_bit(kode, a, b) akhir
+    jika kelas == 17 atau kelas == 18 maka
+        // movzx movsx movsxd
+        jika a[0] != 1 atau u < 4 maka kembali 0 akhir
+        angka64 ub = b[1]
+        jika kelas == 18 dan ub == 0 maka ub = 4 akhir
+        jika ub == 0 atau ub >= u atau b[0] == 3 maka kembali 0 akhir
+        angka64 d = a6_r(a[2])
+        angka64 bertanda = 0
+        jika kelas == 18 atau bitAND(kode, 8) != 0 maka bertanda = 1 akhir
+        jika b[0] == 2 maka
+            jika bertanda == 0 maka kembali a6_muat(d, b, ub) akhir
+            a6_muat(9, b, ub)
+        akhir
+        angka64 sumber = 9
+        jika b[0] == 1 maka sumber = a6_isi(b, ub, 9) akhir
+        angka64 imms = (ub * 8 - 1) * 1024 + sumber * 32 + d
+        jika bertanda == 0 maka kembali a6_w(0x53000000 + imms) akhir
+        jika u == 8 maka kembali a6_w(0x93400000 + imms) akhir
+        kembali a6_w(0x13000000 + imms)
+    akhir
+    jika kelas == 19 maka kembali a6_lea(a, b) akhir
+    jika kelas == 41 atau kelas == 44 maka kembali a6_atom(kelas, kode, a, b, 0) akhir
+    jika kelas >= 20 dan kelas <= 22 maka kembali a6_aritmetika(kelas, kode, a, b) akhir
+    jika kelas >= 23 dan kelas <= 28 maka kembali a6_pindah_vek(kelas, a, b) akhir
+    jika kelas >= 29 dan kelas <= 31 maka kembali a6_ubah(kelas, kode, a, b) akhir
+    jika kelas == 38 atau kelas == 39 maka kembali a6_x87(kelas, kode, a, b, n) akhir
+    jika kelas == 47 atau kelas == 48 maka kembali a6_acak(kelas, kode, a, b) akhir
+    // AVX (45) belum ada
+    kembali 0
+}
+
+// menyusun biner ARM64
+
+tak_aman fungsi a6_ringkas() -> angka64 {
+    // seperti rk_ringkas: lompatan bersyarat yang sasarannya lebih dari 1 MB menjadi dua instruksi
+    penunjuk<angka64> t = RK_lompat0
+    angka64 n = (RK_lompat - RK_lompat0) / 32
+    penunjuk<angka64> geser = RK_lompat
+    angka64 berubah = 1
+    selama berubah == 1 {
+        berubah = 0
+        angka64 g = 0
+        angka64 i = 0
+        penunjuk<angka64> r = t
+        selama i < n {
+            geser[i] = g
+            jika r[2] == 32 maka
+                g += bitAND(0 - (r[0] + g), r[1] - 1)
+            selain
+                g += r[3]
+            akhir
+            r = r + 4
+            i += 1
+        }
+        geser[n] = g
+        i = 0
+        r = t
+        selama i < n {
+            jika r[2] != 32 maka
+                penunjuk<angka64> e_ = r[1]
+                jika e_[4] != 1 maka kembali rk_tak_ada(alamat(e_)) akhir
+                jika r[3] == 4 dan r[2] != 78 maka
+                    angka64 jauh = e_[5] + geser[e_[6]] - (r[0] + geser[i])
+                    jika jauh < 0 - 1048576 atau jauh > 1048568 maka
+                        r[3] = 8
+                        berubah = 1
+                    akhir
+                akhir
+            akhir
+            r = r + 4
+            i += 1
+        }
+    }
+    kembali 1
+}
+
+tak_aman fungsi a6_susun(penunjuk<angka8> k, angka64 dasar_data, angka64 dasar_bss, angka64 berkas_data) -> angka64 {
+    // salin kode sambil menulis lompatan, lalu isi alamat-alamatnya
+    penunjuk<angka64> geser = RK_lompat
+    penunjuk<angka64> r = RK_lompat0
+    angka64 n = (RK_lompat - RK_lompat0) / 32
+    angka64 dari_ = RK_kode0
+    angka64 ke = alamat(k) + 240
+    angka64 awal = ke
+    angka64 i = 0
+    selama i <= n {
+        angka64 sampai = RK_kode
+        jika i < n maka sampai = RK_kode0 + r[0] akhir
+        rk_salin(ke, dari_, sampai - dari_)
+        ke = ke + (sampai - dari_)
+        dari_ = sampai
+        jika i < n maka
+            penunjuk<angka32> w = ke
+            jika r[2] == 32 maka
+                angka64 ganjal = geser[i + 1] - geser[i]
+                angka64 m = 0
+                selama m < ganjal / 4 {
+                    w[m] = 0xD503201F
+                    m += 1
+                }
+                ke = ke + ganjal
+            selain
+                penunjuk<angka64> e_ = r[1]
+                angka64 jauh = (e_[5] + geser[e_[6]] - (ke - awal)) / 4
+                angka64 c = r[2] - 64
+                jika c == 14 maka
+                    w[0] = angka32(0x14000000 + bitAND(jauh, 0x3FFFFFF))
+                selain
+                    jika r[3] == 4 maka
+                        w[0] = angka32(0x54000000 + bitAND(jauh, 0x7FFFF) * 32 + c)
+                    selain
+                        // syarat kebalikannya melompati b
+                        w[0] = angka32(0x54000040 + bitXOR(c, 1))
+                        w[1] = angka32(0x14000000 + bitAND(jauh - 1, 0x3FFFFFF))
+                    akhir
+                akhir
+                ke = ke + r[3]
+            akhir
+        akhir
+        r = r + 4
+        i += 1
+    }
+    // jenis tambalan: 4 alamat 64 bit di data, 5 halaman (adrp), 6 sisa 12 bit (add), 7 bl,
+    // 8 sampai 12 sisa 12 bit untuk muat dan simpan 1 sampai 16 byte
+    penunjuk<angka64> t = RK_tambal0
+    r = RK_lompat0
+    i = 0
+    selama alamat(t) < RK_tambal {
+        angka64 v = rk_alamat_simbol(t[1], dasar_data, dasar_bss)
+        jika v == 0 - 1 maka kembali rk_tak_ada(t[1]) akhir
+        v += t[2]
+        jika t[3] == 4 maka
+            penunjuk<angka8> di_ = k + berkas_data + t[0]
+            angka64 b = 0
+            selama b < 8 {
+                di_[b] = angka8(v)
+                v = bitKanan(v, 8)
+                b += 1
+            }
+        selain
+            selama i < n dan r[0] <= t[0] {
+                i += 1
+                r = r + 4
+            }
+            angka64 pos = t[0] + geser[i]
+            penunjuk<angka32> ins = awal + pos
+            angka64 isi_ = ins[0]
+            angka64 pc = 0x4000F0 + pos
+            jika t[3] == 5 maka
+                angka64 hal = bitKanan(v, 12) - bitKanan(pc, 12)
+                isi_ += bitAND(hal, 3) * 0x20000000 + bitAND(bitKanan(hal, 2), 0x7FFFF) * 32
+            akhir
+            jika t[3] == 6 maka isi_ += bitAND(v, 4095) * 1024 akhir
+            jika t[3] == 7 maka isi_ += bitAND((v - pc) / 4, 0x3FFFFFF) akhir
+            jika t[3] >= 8 maka
+                angka64 s = t[3] - 8
+                // data harus rata menurut ukurannya, kalau tidak sisanya tidak muat di instruksi
+                jika bitAND(v, bitKiri(1, s) - 1) != 0 maka kembali rk_tak_ada(t[1]) akhir
+                isi_ += bitKanan(bitAND(v, 4095), s) * 1024
+            akhir
+            ins[0] = angka32(isi_)
+        akhir
+        t = t + 4
+    }
+    kembali 1
+}
+
+// syscall x86-64 -> ARM64. Yang bukan angka dikerjakan rutin __a6_ bernama itu
+teks A6_PETA = "0:63 1:64 2:open 3:57 4:stat 5:fstat 6:lstat 7:poll 8:62 9:222 10:226 11:215 12:214 13:sigaction 14:135 16:29 17:67 18:68 19:65 20:66 21:access 22:pipe 24:124 25:216 26:227 27:232 28:233 32:23 33:dup2 35:101 36:102 38:103 39:172 40:71 41:198 42:203 43:accept 44:206 45:207 46:211 47:212 48:210 49:200 50:201 51:204 52:205 53:199 54:208 55:209 56:clone 57:fork 58:fork 59:221 60:93 61:260 62:129 63:160 72:25 73:32 74:82 75:83 76:45 77:46 79:17 80:49 81:50 82:rename 83:mkdir 84:rmdir 85:creat 86:link 87:unlink 88:symlink 89:readlink 90:chmod 91:52 92:chown 93:55 94:lchown 95:166 96:169 97:163 98:165 99:179 100:153 102:174 104:176 105:146 106:144 107:175 108:177 109:154 110:173 111:getpgrp 112:157 115:158 116:159 118:148 120:150 121:155 124:156 131:132 137:43 138:44 140:141 141:140 157:167 160:164 162:81 186:178 187:213 200:130 201:time 202:98 203:122 204:123 217:61 218:96 221:223 227:112 228:113 229:114 230:115 231:94 233:21 234:131 247:95 253:inotify 254:27 255:28 257:openat 258:34 259:33 260:54 261:80 262:fstatat 263:35 264:renameat 265:37 266:36 267:78 268:53 269:48 271:73 273:99 280:88 284:eventfd 285:47 288:242 290:19 291:20 292:24 293:59 294:26 295:69 296:70 299:243 302:261 306:267 307:269 309:168 316:276 317:277 318:278 319:279 322:281 326:285 332:291 334:293"
+
+fungsi a6_nomor(n) {
+    // nomor ARM64 untuk saringan seccomp, atau -1. Yang lewat rutin memakai nomor yang dipanggil rutinnya
+    jika n >= 424 maka kembali n akhir
+    teks cari = "" + n + ":"
+    untuk x dalam pisah(A6_PETA, " ") {
+        jika mulaiDengan(x, cari) maka
+            teks v = potong(x, panjang(cari), panjang(x) - panjang(cari))
+            jika kodeKarakter(v) < 58 maka kembali teksAngka(v) akhir
+            larik ganti_ = [["open", 56], ["creat", 56], ["openat", 56], ["stat", 79], ["lstat", 79], ["fstatat", 79], ["fstat", 80], ["poll", 73], ["sigaction", 134],
+                ["access", 48], ["pipe", 59], ["dup2", 24], ["clone", 220], ["fork", 220], ["rename", 276], ["mkdir", 34], ["rmdir", 35], ["unlink", 35], ["link", 37],
+                ["symlink", 36], ["readlink", 78], ["chmod", 53], ["chown", 54], ["lchown", 54], ["getpgrp", 155], ["time", 113], ["accept", 242], ["renameat", 276], ["inotify", 26], ["eventfd", 19]]
+            untuk g dalam ganti_ {
+                jika g[0] == v maka kembali g[1] akhir
+            }
+        akhir
+    }
+    kembali -1
+}
+
+fungsi a6_runtime(asm_teks) {
+    // rutin yang ditambahkan ke setiap program ARM64
+    larik nomor = []
+    angka i = 0
+    selama i < 424 {
+        nomor = _dorong(nomor, 1000)
+        i += 1
+    }
+    larik khusus = ["__a6_tidak_ada"]
+    untuk x dalam pisah(A6_PETA, " ") {
+        larik p = pisah(x, ":")
+        angka n = teksAngka(p[0])
+        jika kodeKarakter(p[1]) < 58 maka
+            nomor[n] = teksAngka(p[1])
+        selain
+            nomor[n] = 1000 + panjang(khusus)
+            khusus = _dorong(khusus, "__a6_" + p[1])
+        akhir
+    }
+    teks h = "
+section .data
+    align 8
+__a6_khusus: dq " + gabungTeks(khusus, ", ") + "
+__a6_nomor: dw " + gabungTeks(nomor, ", ") + "
+    align 8
+section .bss
+    alignb 8
+__a6_penangan: resq 65
+section .text
+" + a6_teks_sys()
+    // x87 hanya bila dipakai
+    jika cariTeks(asm_teks, "\n    fld") >= 0 atau cariTeks(asm_teks, "\n    fild") >= 0 atau cariTeks(asm_teks, "\n    fn") >= 0 maka
+        h = h + a6_teks_x87() + "
+section .data
+" + a6_data_x87() + "
+section .bss
+    alignb 16
+__x7_st: resb 1024
+"
+    akhir
+    kembali h
+}
+
+// syscall, sinyal, dan pembagian 128 bit untuk ARM64, ditulis dalam x86 yang diterjemahkan perakit ini juga.
+// a64 N menulis satu instruksi ARM64 apa adanya
+fungsi a6_teks_sys() {
+    kembali "; syscall: nomor x86-64 di rax -> nomor ARM64. Yang bentuknya berbeda (open, stat, fork, poll, ...)
+; dikerjakan lewat padanannya. Argumennya sudah di x0..x5
+__a6_sys:
+    cmp  rax, 424
+    jae  .sy_tetap
+    push rcx
+    push r11
+    lea  r11, [rel __a6_nomor]
+    movzx ecx, word [r11 + rax*2]
+    cmp  ecx, 1000
+    jae  .sy_khusus
+    mov  eax, ecx
+    pop  r11
+    pop  rcx
+.sy_tetap:
+    jmp  __a6_svc
+.sy_khusus:
+    sub  ecx, 1000
+    lea  r11, [rel __a6_khusus]
+    mov  rax, qword [r11 + rcx*8]
+    pop  r11
+    pop  rcx
+    jmp  rax
+; rax = nomor ARM64. rdi tidak berubah
+__a6_svc:
+    a64  0xAA0003F0
+    a64  0xD4000001
+    a64  0xAA0003E8
+    a64  0xAA1003E0
+    ret
+__a6_tidak_ada:
+    mov  rax, -38
+    ret
+; O_DIRECT, O_LARGEFILE (bit 14, 15) bertukar tempat dengan O_DIRECTORY, O_NOFOLLOW (bit 16, 17)
+__a6_flag:
+    push rax
+    push rcx
+    mov  eax, edx
+    mov  ecx, edx
+    and  edx, 0xFFFC3FFF
+    and  eax, 0xC000
+    shl  eax, 2
+    or   edx, eax
+    and  ecx, 0x30000
+    shr  ecx, 2
+    or   edx, ecx
+    pop  rcx
+    pop  rax
+    ret
+; accept dan renameat lama tidak ada di daftar syscall yang diizinkan Android, jadi memakai yang baru dengan flag 0
+__a6_accept:
+    push r10
+    xor  r10d, r10d
+    mov  eax, 242
+    call __a6_svc
+    pop  r10
+    ret
+__a6_renameat:
+    push r8
+    xor  r8d, r8d
+    mov  eax, 276
+    call __a6_svc
+    pop  r8
+    ret
+__a6_creat:
+    push rsi
+    push rdx
+    mov  rdx, rsi
+    mov  esi, 577
+    call __a6_open
+    pop  rdx
+    pop  rsi
+    ret
+__a6_open:
+    push rdi
+    push rsi
+    push rdx
+    push r10
+    mov  r10, rdx
+    mov  rdx, rsi
+    mov  rsi, rdi
+    mov  rdi, -100
+    call __a6_flag
+    mov  eax, 56
+    jmp  __a6_selesai4
+__a6_openat:
+    push rdi
+    push rsi
+    push rdx
+    push r10
+    call __a6_flag
+    mov  eax, 56
+__a6_selesai4:
+    call __a6_svc
+    pop  r10
+    pop  rdx
+    pop  rsi
+    pop  rdi
+    ret
+; f(path, a, b) -> fat(AT_FDCWD, path, a, b): rax = nomor
+__a6_di_sini:
+    push rdi
+    push rsi
+    push rdx
+    push r10
+    mov  r10, rdx
+    mov  rdx, rsi
+    mov  rsi, rdi
+    mov  rdi, -100
+    jmp  __a6_selesai4
+__a6_access:
+    mov  eax, 48
+    jmp  __a6_di_sini
+__a6_mkdir:
+    mov  eax, 34
+    jmp  __a6_di_sini
+__a6_chmod:
+    mov  eax, 53
+    jmp  __a6_di_sini
+__a6_readlink:
+    mov  eax, 78
+    jmp  __a6_di_sini
+__a6_chown:
+    push r8
+    xor  r8d, r8d
+    mov  eax, 54
+    call __a6_di_sini
+    pop  r8
+    ret
+__a6_lchown:
+    push r8
+    mov  r8d, 256
+    mov  eax, 54
+    call __a6_di_sini
+    pop  r8
+    ret
+__a6_unlink:
+    push rsi
+    xor  esi, esi
+    mov  eax, 35
+    call __a6_di_sini
+    pop  rsi
+    ret
+__a6_rmdir:
+    push rsi
+    mov  esi, 512
+    mov  eax, 35
+    call __a6_di_sini
+    pop  rsi
+    ret
+; rename dan link: (lama, baru) -> (AT_FDCWD, lama, AT_FDCWD, baru, 0)
+__a6_rename:
+    mov  eax, 276
+    jmp  __a6_dua_path
+__a6_link:
+    mov  eax, 37
+__a6_dua_path:
+    push r8
+    push rdi
+    push rsi
+    push rdx
+    push r10
+    mov  r10, rsi
+    mov  rsi, rdi
+    mov  rdi, -100
+    mov  rdx, rdi
+    xor  r8d, r8d
+    call __a6_svc
+    pop  r10
+    pop  rdx
+    pop  rsi
+    pop  rdi
+    pop  r8
+    ret
+; symlink(isi, path) -> symlinkat(isi, AT_FDCWD, path)
+__a6_symlink:
+    push rsi
+    push rdx
+    mov  rdx, rsi
+    mov  rsi, -100
+    mov  eax, 36
+    call __a6_svc
+    pop  rdx
+    pop  rsi
+    ret
+__a6_stat:
+    push rdx
+    push r10
+    xor  edx, edx
+    jmp  __a6_stat2
+__a6_lstat:
+    push rdx
+    push r10
+    mov  edx, 256
+__a6_stat2:
+    push rdi
+    push rsi
+    mov  r10, rdx
+    mov  rdx, rsi
+    mov  rsi, rdi
+    mov  rdi, -100
+    call __a6_fstatat
+    pop  rsi
+    pop  rdi
+    pop  r10
+    pop  rdx
+    ret
+__a6_fstat:
+    push rdx
+    mov  eax, 80
+    call __a6_svc
+    mov  rdx, rsi
+    call __a6_susun_stat
+    pop  rdx
+    ret
+__a6_fstatat:
+    mov  eax, 79
+    call __a6_svc
+; struct stat ARM64 di rdx -> susunan x86-64, bila rax = 0
+__a6_susun_stat:
+    test rax, rax
+    jnz  .ss_akhir
+    push rcx
+    push r8
+    push r9
+    push r11
+    mov  ecx, dword [rdx + 16]
+    mov  r8d, dword [rdx + 20]
+    mov  r9, qword [rdx + 24]
+    mov  r11, qword [rdx + 32]
+    mov  qword [rdx + 16], r8
+    mov  dword [rdx + 24], ecx
+    mov  qword [rdx + 28], r9
+    mov  dword [rdx + 36], 0
+    mov  qword [rdx + 40], r11
+    mov  ecx, dword [rdx + 56]
+    mov  qword [rdx + 56], rcx
+    pop  r11
+    pop  r9
+    pop  r8
+    pop  rcx
+.ss_akhir:
+    ret
+; poll(fds, n, ms) -> ppoll(fds, n, waktu, 0, 8)
+__a6_poll:
+    push rdx
+    push r10
+    push r8
+    push rcx
+    sub  rsp, 16
+    movsxd rcx, edx
+    xor  edx, edx
+    test rcx, rcx
+    js   .pl_panggil
+    mov  rax, rcx
+    mov  ecx, 1000
+    div  rcx
+    mov  qword [rsp], rax
+    imul rdx, rdx, 1000000
+    mov  qword [rsp + 8], rdx
+    mov  rdx, rsp
+.pl_panggil:
+    xor  r10d, r10d
+    mov  r8d, 8
+    mov  eax, 73
+    call __a6_svc
+    add  rsp, 16
+    pop  rcx
+    pop  r8
+    pop  r10
+    pop  rdx
+    ret
+; fork dan vfork -> clone(SIGCHLD, 0, 0, 0, 0)
+__a6_fork:
+    push rdi
+    push rsi
+    push rdx
+    push r10
+    push r8
+    mov  edi, 17
+    xor  esi, esi
+    xor  edx, edx
+    xor  r10d, r10d
+    xor  r8d, r8d
+    mov  eax, 220
+    call __a6_svc
+    pop  r8
+    pop  r10
+    pop  rdx
+    pop  rsi
+    pop  rdi
+    ret
+; clone: dua argumen terakhir bertukar. Tumpukan baru (rsi) tidak didukung
+__a6_clone:
+    test rsi, rsi
+    jnz  __a6_tidak_ada
+    push r10
+    push r8
+    xchg r10, r8
+    mov  eax, 220
+    call __a6_svc
+    pop  r8
+    pop  r10
+    ret
+__a6_pipe:
+    push rsi
+    xor  esi, esi
+    mov  eax, 59
+    call __a6_svc
+    pop  rsi
+    ret
+__a6_dup2:
+    cmp  rdi, rsi
+    je   .d2_sama
+    push rdx
+    xor  edx, edx
+    mov  eax, 24
+    call __a6_svc
+    pop  rdx
+    ret
+.d2_sama:
+    ; dup2(x, x) = x bila x terbuka: fcntl(x, F_GETFD)
+    push rsi
+    mov  esi, 1
+    mov  eax, 25
+    call __a6_svc
+    pop  rsi
+    test rax, rax
+    js   .d2_akhir
+    mov  rax, rdi
+.d2_akhir:
+    ret
+__a6_eventfd:
+    push rsi
+    xor  esi, esi
+    mov  eax, 19
+    call __a6_svc
+    pop  rsi
+    ret
+__a6_inotify:
+    push rdi
+    xor  edi, edi
+    mov  eax, 26
+    call __a6_svc
+    pop  rdi
+    ret
+__a6_getpgrp:
+    push rdi
+    xor  edi, edi
+    mov  eax, 155
+    call __a6_svc
+    pop  rdi
+    ret
+; time(t): detik dari clock_gettime
+__a6_time:
+    push rdi
+    push rsi
+    sub  rsp, 16
+    xor  edi, edi
+    mov  rsi, rsp
+    mov  eax, 113
+    call __a6_svc
+    mov  rax, qword [rsp]
+    add  rsp, 16
+    pop  rsi
+    pop  rdi
+    test rdi, rdi
+    jz   .tm_akhir
+    mov  qword [rdi], rax
+.tm_akhir:
+    ret
+; sigaction(nomor, baru, lama, 8). Penangannya mengharapkan susunan register x86, jadi kernel diberi
+; __a6_sinyal dan alamat aslinya dicatat
+__a6_sigaction:
+    test rsi, rsi
+    jz   .sg_langsung
+    push rcx
+    mov  rcx, qword [rsi]
+    cmp  rcx, 1
+    jbe  .sg_biasa
+    push r11
+    push rsi
+    lea  r11, [rel __a6_penangan]
+    mov  qword [r11 + rdi*8], rcx
+    sub  rsp, 32
+    lea  rcx, [rel __a6_sinyal]
+    mov  qword [rsp], rcx
+    mov  rcx, qword [rsi + 8]
+    and  rcx, 0xFFFFFFFFFBFFFFFF
+    mov  qword [rsp + 8], rcx
+    mov  qword [rsp + 16], 0
+    mov  rcx, qword [rsi + 24]
+    mov  qword [rsp + 24], rcx
+    mov  rsi, rsp
+    mov  eax, 134
+    call __a6_svc
+    add  rsp, 32
+    pop  rsi
+    pop  r11
+    pop  rcx
+    ret
+.sg_biasa:
+    pop  rcx
+.sg_langsung:
+    mov  eax, 134
+    jmp  __a6_svc
+; kernel masuk ke sini dengan x0 = nomor, x1 = keterangan, x2 = konteks, sp di tumpukan sinyal.
+; Dibuatkan konteks x86 seperlunya: rsp di 160 dan rip di 168
+__a6_sinyal:
+    a64  0x910003E8
+    sub  rax, 1024
+    mov  rcx, qword [rdx + 344]
+    mov  qword [rax + 160], rcx
+    mov  rcx, qword [rdx + 440]
+    mov  qword [rax + 168], rcx
+    mov  rdx, rax
+    mov  rsp, rax
+    lea  r11, [rel __a6_penangan]
+    mov  r11, qword [r11 + rdi*8]
+    call r11
+    mov  eax, 139
+    a64  0xD4000001
+    ud2
+__a6_cpuid:
+    ; bagian 1: AES, PCLMUL, dan SSSE3 (bit 25, 1, 9) dilaporkan ada bila AT_HWCAP dari kernel memuat
+    ; AES dan PMULL (bit 3 dan 4). sp sungguhan masih menunjuk argc, jadi auxv ada sesudah argv dan envp
+    push rsi
+    push rdi
+    xor  ebx, ebx
+    xor  ecx, ecx
+    xor  edx, edx
+    cmp  eax, 1
+    jne  .cp_habis
+    a64  0x910003E1
+    mov  rdi, qword [rsi]
+    lea  rsi, [rsi + rdi*8 + 16]
+.cp_env:
+    mov  rdi, qword [rsi]
+    add  rsi, 8
+    test rdi, rdi
+    jnz  .cp_env
+.cp_aux:
+    mov  rdi, qword [rsi]
+    test rdi, rdi
+    jz   .cp_habis
+    add  rsi, 16
+    cmp  rdi, 16
+    jne  .cp_aux
+    mov  rdi, qword [rsi - 8]
+    and  edi, 24
+    cmp  edi, 24
+    jne  .cp_habis
+    mov  ecx, 33554946
+.cp_habis:
+    xor  eax, eax
+    pop  rdi
+    pop  rsi
+    ret
+; rdx:rax dibagi x10 -> rax, sisa rdx. Dipakai bila rdx bukan nol
+__a6_bagi:
+    push rcx
+    push r11
+    a64  0xAA0A03E7
+    mov  ecx, 64
+.bg_lp:
+    add  rax, rax
+    adc  rdx, rdx
+    jc   .bg_ambil
+    cmp  rdx, r11
+    jb   .bg_lewat
+.bg_ambil:
+    sub  rdx, r11
+    inc  rax
+.bg_lewat:
+    dec  rcx
+    jnz  .bg_lp
+    pop  r11
+    pop  rcx
+    ret
+"
+}
+
+// x87 80 bit dengan bilangan bulat, hasilnya sama persis dengan FPU untuk hitungan dasar (diuji tes/arm64/x87_uji.sh)
+fungsi a6_teks_x87() {
+    kembali "; x87 dengan bilangan bulat. Satu nilai 16 byte: mantisa 64 bit, lalu tanda dan pangkat 16 bit seperti
+; tword. __x7_p menunjuk st0; tumbuh ke bawah. Setiap rutin menjaga semua register umum
+__x7_fldt:
+    push rcx
+    push rdx
+    mov  rcx, qword [rel __x7_p]
+    sub  rcx, 16
+    mov  qword [rel __x7_p], rcx
+    mov  rdx, qword [rax]
+    mov  qword [rcx], rdx
+    movzx edx, word [rax + 8]
+    mov  qword [rcx + 8], rdx
+    pop  rdx
+    pop  rcx
+    ret
+__x7_fstpt:
+    push rcx
+    push rdx
+    mov  rcx, qword [rel __x7_p]
+    mov  rdx, qword [rcx]
+    mov  qword [rax], rdx
+    mov  rdx, qword [rcx + 8]
+    mov  word [rax + 8], dx
+    add  rcx, 16
+    mov  qword [rel __x7_p], rcx
+    pop  rdx
+    pop  rcx
+    ret
+__x7_fld0:
+    push rax
+    mov  rax, qword [rel __x7_p]
+    call __x7_fldt
+    pop  rax
+    ret
+__x7_fld1st:
+    push rax
+    mov  rax, qword [rel __x7_p]
+    add  rax, 16
+    call __x7_fldt
+    pop  rax
+    ret
+__x7_buang:
+    push rax
+    mov  rax, qword [rel __x7_p]
+    add  rax, 16
+    mov  qword [rel __x7_p], rax
+    pop  rax
+    ret
+__x7_fstp1:
+    push rax
+    mov  rax, qword [rel __x7_p]
+    add  rax, 16
+    call __x7_fstpt
+    pop  rax
+    ret
+__x7_fxch:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  rax, qword [rel __x7_p]
+    mov  rcx, qword [rax]
+    mov  rdx, qword [rax + 8]
+    mov  rsi, qword [rax + 16]
+    mov  rdi, qword [rax + 24]
+    mov  qword [rax], rsi
+    mov  qword [rax + 8], rdi
+    mov  qword [rax + 16], rcx
+    mov  qword [rax + 24], rdx
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+__x7_fchs:
+    push rax
+    mov  rax, qword [rel __x7_p]
+    xor  qword [rax + 8], 0x8000
+    pop  rax
+    ret
+__x7_fabs:
+    push rax
+    mov  rax, qword [rel __x7_p]
+    and  qword [rax + 8], 0x7FFF
+    pop  rax
+    ret
+__x7_satu:
+    push rax
+    lea  rax, [rel __x7_k1]
+    call __x7_fldt
+    pop  rax
+    ret
+__x7_lg2:
+    push rax
+    lea  rax, [rel __x7_klg2]
+    call __x7_fldt
+    pop  rax
+    ret
+__x7_ln2:
+    push rax
+    lea  rax, [rel __x7_kln2]
+    call __x7_fldt
+    pop  rax
+    ret
+; double di [rax] -> st0, selalu tepat
+__x7_fldq:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    mov  rax, qword [rax]
+    mov  rdx, rax
+    shr  rdx, 48
+    and  edx, 0x8000
+    mov  rcx, rax
+    shr  rcx, 52
+    and  ecx, 0x7FF
+    shl  rax, 11
+    test ecx, ecx
+    jz   .lq_kecil
+    bts  rax, 63
+    cmp  ecx, 0x7FF
+    je   .lq_khusus
+    add  ecx, 15360
+    jmp  .lq_simpan
+.lq_khusus:
+    mov  ecx, 0x7FFF
+    jmp  .lq_simpan
+.lq_kecil:
+    ; nol, atau denormal yang dinormalkan
+    btr  rax, 63
+    test rax, rax
+    jz   .lq_simpan
+    bsr  rbx, rax
+    mov  ecx, 63
+    sub  ecx, ebx
+    shl  rax, cl
+    lea  ecx, [rbx + 15298]
+.lq_simpan:
+    or   ecx, edx
+    call __x7_dorong
+    pop  rbx
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+; dorong rax (mantisa), rcx (tanda dan pangkat)
+__x7_dorong:
+    push rdx
+    mov  rdx, qword [rel __x7_p]
+    sub  rdx, 16
+    mov  qword [rel __x7_p], rdx
+    mov  qword [rdx], rax
+    mov  qword [rdx + 8], rcx
+    pop  rdx
+    ret
+; bilangan bulat 64 bit di [rax] -> st0
+__x7_fildq:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    mov  rax, qword [rax]
+    xor  edx, edx
+    test rax, rax
+    jns  .il_a
+    neg  rax
+    mov  edx, 0x8000
+.il_a:
+    xor  ecx, ecx
+    test rax, rax
+    jz   .il_simpan
+    bsr  rbx, rax
+    mov  ecx, 63
+    sub  ecx, ebx
+    shl  rax, cl
+    lea  ecx, [rbx + 16383]
+    or   ecx, edx
+.il_simpan:
+    call __x7_dorong
+    pop  rbx
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+; bulatkan rax:rdx (bit teratas rax menyala, rdx = lanjutannya) menurut __x7_cw. rcx = pangkat,
+; r8 = tanda (0x8000 atau 0). Hasil di rax dan rcx bertanda, dengan luap menjadi tak hingga
+__x7_bulat:
+    test rdx, rdx
+    jz   .bl_pas
+    call __x7_naik
+    test rdx, rdx
+    jz   .bl_pas
+    add  rax, 1
+    jnz  .bl_pas
+    mov  rax, 1
+    ror  rax, 1
+    inc  rcx
+.bl_pas:
+    cmp  rcx, 0x7FFF
+    jge  .bl_luap
+    test rcx, rcx
+    jle  .bl_nol
+    or   rcx, r8
+    ret
+.bl_luap:
+    mov  rax, 1
+    ror  rax, 1
+    mov  ecx, 0x7FFF
+    or   rcx, r8
+    ret
+.bl_nol:
+    xor  eax, eax
+    mov  rcx, r8
+    ret
+; rdx = 1 bila rax harus naik satu, 0 bila tidak. Masukan: rax, rdx = sisa bukan nol, r8 = tanda
+__x7_naik:
+    push rcx
+    or   word [rel __x7_sw], 0x20
+    movzx ecx, word [rel __x7_cw]
+    shr  ecx, 10
+    and  ecx, 3
+    jz   .nk_dekat
+    cmp  ecx, 3
+    je   .nk_tidak
+    cmp  ecx, 1
+    je   .nk_bawah
+    test r8, r8
+    jz   .nk_ya
+    jmp  .nk_tidak
+.nk_bawah:
+    test r8, r8
+    jnz  .nk_ya
+    jmp  .nk_tidak
+.nk_dekat:
+    test rdx, rdx
+    jns  .nk_tidak
+    add  rdx, rdx
+    test rdx, rdx
+    jnz  .nk_ya
+    test al, 1
+    jnz  .nk_ya
+.nk_tidak:
+    xor  edx, edx
+    pop  rcx
+    ret
+.nk_ya:
+    mov  edx, 1
+    pop  rcx
+    ret
+; st0 dan st1 -> rax, r9 (pangkat) = st1; rbx, r10 (pangkat) = st0; r8 = tanda st1, r11 = tanda st0
+__x7_ambil2:
+    mov  rcx, qword [rel __x7_p]
+    mov  rbx, qword [rcx]
+    mov  r10, qword [rcx + 8]
+    mov  rax, qword [rcx + 16]
+    mov  r9, qword [rcx + 24]
+    mov  r8, r9
+    and  r8, 0x8000
+    and  r9, 0x7FFF
+    mov  r11, r10
+    and  r11, 0x8000
+    and  r10, 0x7FFF
+    ret
+; simpan rax, rcx ke st1 lalu buang st0
+__x7_hasil1:
+    mov  rdx, qword [rel __x7_p]
+    mov  qword [rdx + 16], rax
+    mov  qword [rdx + 24], rcx
+    add  rdx, 16
+    mov  qword [rel __x7_p], rdx
+    ret
+__x7_nan:
+    mov  rax, 3
+    ror  rax, 2
+    mov  ecx, 0xFFFF
+    ret
+__x7_fmulp:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    call __x7_ambil2
+    xor  r8, r11
+    cmp  r9, 0x7FFF
+    je   .mp_khusus
+    cmp  r10, 0x7FFF
+    je   .mp_khusus
+    test rax, rax
+    jz   .mp_nol
+    test rbx, rbx
+    jz   .mp_nol
+    mul  rbx
+    lea  rcx, [r9 + r10 - 16382]
+    xchg rax, rdx
+    test rax, rax
+    js   .mp_siap
+    add  rdx, rdx
+    adc  rax, rax
+    dec  rcx
+.mp_siap:
+    call __x7_bulat
+    jmp  .mp_akhir
+.mp_khusus:
+    ; NaN menular; tak hingga kali nol = NaN
+    mov  rcx, rax
+    or   rcx, r9
+    jz   .mp_nan
+    mov  rcx, rbx
+    or   rcx, r10
+    jz   .mp_nan
+    lea  rcx, [rax + rax]
+    test rcx, rcx
+    jz   .mp_k1
+    cmp  r9, 0x7FFF
+    je   .mp_nan
+.mp_k1:
+    lea  rcx, [rbx + rbx]
+    test rcx, rcx
+    jz   .mp_inf
+    cmp  r10, 0x7FFF
+    je   .mp_nan
+.mp_inf:
+    mov  rax, 1
+    ror  rax, 1
+    mov  ecx, 0x7FFF
+    or   rcx, r8
+    jmp  .mp_akhir
+.mp_nan:
+    call __x7_nan
+    jmp  .mp_akhir
+.mp_nol:
+    xor  eax, eax
+    mov  rcx, r8
+.mp_akhir:
+    call __x7_hasil1
+__x7_pulang:
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rbx
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+__x7_fdivp:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    call __x7_ambil2
+    xor  r8, r11
+    cmp  r9, 0x7FFF
+    je   .dp_ka
+    cmp  r10, 0x7FFF
+    je   .dp_kb
+    test rbx, rbx
+    jz   .dp_bagi0
+    test rax, rax
+    jz   .dp_nol
+    lea  rcx, [r9 + 16382]
+    sub  rcx, r10
+    mov  rdx, rax
+    xor  eax, eax
+    cmp  rdx, rbx
+    jb   .dp_bagi
+    ; hasil di [1, 2): pembilang digeser satu supaya hasilnya muat
+    mov  rax, rdx
+    shl  rax, 63
+    shr  rdx, 1
+    inc  rcx
+.dp_bagi:
+    div  rbx
+    ; sisa rdx dibandingkan dengan setengah pembagi
+    test rdx, rdx
+    jz   .dp_siap
+    mov  r9, rbx
+    sub  r9, rdx
+    mov  r10, 1
+    ror  r10, 1
+    cmp  rdx, r9
+    je   .dp_tengah
+    ja   .dp_atas
+    mov  edx, 1
+    jmp  .dp_siap
+.dp_atas:
+    lea  rdx, [r10 + 1]
+    jmp  .dp_siap
+.dp_tengah:
+    mov  rdx, r10
+.dp_siap:
+    call __x7_bulat
+    jmp  .dp_akhir
+.dp_ka:
+    ; tak hingga / terhingga = tak hingga; selain itu NaN
+    lea  rcx, [rax + rax]
+    test rcx, rcx
+    jnz  .dp_nan
+    cmp  r10, 0x7FFF
+    je   .dp_nan
+.dp_inf:
+    mov  rax, 1
+    ror  rax, 1
+    mov  ecx, 0x7FFF
+    or   rcx, r8
+    jmp  .dp_akhir
+.dp_kb:
+    lea  rcx, [rbx + rbx]
+    test rcx, rcx
+    jnz  .dp_nan
+.dp_nol:
+    xor  eax, eax
+    mov  rcx, r8
+    jmp  .dp_akhir
+.dp_bagi0:
+    test rax, rax
+    jnz  .dp_inf
+.dp_nan:
+    call __x7_nan
+.dp_akhir:
+    call __x7_hasil1
+    jmp  __x7_pulang
+__x7_faddp:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    call __x7_ambil2
+    call __x7_jumlah
+    call __x7_hasil1
+    jmp  __x7_pulang
+__x7_fsubp:
+    call __x7_fchs
+    jmp  __x7_faddp
+; st1 = st1 - st0, st0 tetap
+__x7_fsub1:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    call __x7_ambil2
+    xor  r11, 0x8000
+    call __x7_jumlah
+    mov  rdx, qword [rel __x7_p]
+    mov  qword [rdx + 16], rax
+    mov  qword [rdx + 24], rcx
+    jmp  __x7_pulang
+; (rax, r9, tanda r8) + (rbx, r10, tanda r11) -> rax, rcx
+__x7_jumlah:
+    cmp  r9, 0x7FFF
+    je   .jm_ka
+    cmp  r10, 0x7FFF
+    je   .jm_kb
+    test rbx, rbx
+    jz   .jm_a
+    test rax, rax
+    jz   .jm_b
+    ; yang besar di rax
+    cmp  r9, r10
+    ja   .jm_urut
+    jb   .jm_tukar
+    cmp  rax, rbx
+    jae  .jm_urut
+.jm_tukar:
+    xchg rax, rbx
+    mov  rcx, r9
+    mov  r9, r10
+    mov  r10, rcx
+    mov  rcx, r8
+    mov  r8, r11
+    mov  r11, rcx
+.jm_urut:
+    ; rbx:rdx = yang kecil digeser ke pangkat yang besar, sisa yang hilang menyalakan bit terbawah
+    push rdi
+    mov  rcx, r9
+    sub  rcx, r10
+    xor  edx, edx
+    test rcx, rcx
+    jz   .jm_geser
+    cmp  rcx, 64
+    jae  .jm_jauh
+    mov  rdi, rcx
+    neg  rcx
+    mov  rdx, rbx
+    shl  rdx, cl
+    mov  rcx, rdi
+    shr  rbx, cl
+    jmp  .jm_geser
+.jm_jauh:
+    cmp  rcx, 128
+    jae  .jm_debu
+    sub  rcx, 64
+    mov  rdx, rbx
+    shr  rdx, cl
+    test rcx, rcx
+    jz   .jm_jz
+    neg  rcx
+    shl  rbx, cl
+    test rbx, rbx
+    jz   .jm_jz
+    or   rdx, 1
+.jm_jz:
+    xor  ebx, ebx
+    jmp  .jm_geser
+.jm_debu:
+    xor  ebx, ebx
+    mov  edx, 1
+.jm_geser:
+    pop  rdi
+    mov  rcx, r9
+    cmp  r8, r11
+    jne  .jm_kurang
+    add  rax, rbx
+    jc   .jm_bawa
+    jmp  __x7_bulat
+.jm_bawa:
+    ; satu bit luap: geser kanan sambil menjaga sisa
+    mov  r9, rdx
+    and  r9, 1
+    shr  rdx, 1
+    or   rdx, r9
+    mov  r9, rax
+    shl  r9, 63
+    or   rdx, r9
+    shr  rax, 1
+    bts  rax, 63
+    inc  rcx
+    jmp  __x7_bulat
+.jm_kurang:
+    neg  rdx
+    test rdx, rdx
+    jz   .jm_k2
+    sub  rax, 1
+.jm_k2:
+    sub  rax, rbx
+    mov  r9, rax
+    or   r9, rdx
+    jz   .jm_nol
+    test rax, rax
+    jnz  .jm_norm
+    mov  rax, rdx
+    xor  edx, edx
+    sub  rcx, 64
+.jm_norm:
+    bsr  r10, rax
+    mov  r9, rcx
+    mov  ecx, 63
+    sub  rcx, r10
+    jz   .jm_rata
+    mov  r10, rdx
+    shl  rax, cl
+    shl  rdx, cl
+    mov  r11, rcx
+    neg  rcx
+    shr  r10, cl
+    or   rax, r10
+    sub  r9, r11
+.jm_rata:
+    mov  rcx, r9
+    jmp  __x7_bulat
+.jm_nol:
+    ; x - x = +0, atau -0 bila pembulatannya ke bawah
+    xor  eax, eax
+    xor  ecx, ecx
+    movzx edx, word [rel __x7_cw]
+    and  edx, 0x0C00
+    cmp  edx, 0x0400
+    jne  .jm_nolp
+    mov  ecx, 0x8000
+.jm_nolp:
+    ret
+.jm_a:
+    ; + 0. Nol tambah nol berbeda tanda = +0
+    mov  rcx, r9
+    or   rcx, r8
+    test rax, rax
+    jnz  .jm_ap
+    cmp  r8, r11
+    jne  .jm_nol
+.jm_ap:
+    ret
+.jm_b:
+    mov  rax, rbx
+    mov  rcx, r10
+    or   rcx, r11
+    ret
+.jm_ka:
+    lea  rcx, [rax + rax]
+    test rcx, rcx
+    jnz  .jm_nan
+    cmp  r10, 0x7FFF
+    jne  .jm_ap2
+    lea  rcx, [rbx + rbx]
+    test rcx, rcx
+    jnz  .jm_nan
+    cmp  r8, r11
+    jne  .jm_nan
+.jm_ap2:
+    mov  ecx, 0x7FFF
+    or   rcx, r8
+    ret
+.jm_kb:
+    lea  rcx, [rbx + rbx]
+    test rcx, rcx
+    jz   .jm_b
+.jm_nan:
+    jmp  __x7_nan
+; bulatkan st0 menjadi bilangan bulat
+__x7_frndint:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    mov  rbx, qword [rel __x7_p]
+    mov  rax, qword [rbx]
+    mov  r9, qword [rbx + 8]
+    mov  r8, r9
+    and  r8, 0x8000
+    and  r9, 0x7FFF
+    test rax, rax
+    jz   .ri_akhir
+    cmp  r9, 16446
+    jae  .ri_akhir
+    cmp  r9, 16383
+    jb   .ri_kecil
+    ; bit di bawah koma: 63 - (pangkat - 16383), 1 sampai 63
+    mov  ecx, 16446
+    sub  rcx, r9
+    mov  r10, rcx
+    neg  rcx
+    mov  rdx, rax
+    shl  rdx, cl
+    mov  rcx, r10
+    shr  rax, cl
+    test rdx, rdx
+    jz   .ri_pas
+    call __x7_naik
+    add  rax, rdx
+.ri_pas:
+    ; rax bukan nol; normalkan lagi
+    bsr  rcx, rax
+    lea  r9, [rcx + 16383]
+    mov  r10, rcx
+    mov  ecx, 63
+    sub  rcx, r10
+    shl  rax, cl
+    jmp  .ri_simpan
+.ri_kecil:
+    ; |x| < 1: 0 atau 1. Sisa yang dilihat pembulatan: lebih, sama, atau kurang dari setengah
+    mov  edx, 1
+    cmp  r9, 16382
+    jb   .ri_k2
+    mov  rdx, rax
+.ri_k2:
+    xor  eax, eax
+    call __x7_naik
+    xor  r9, r9
+    test rdx, rdx
+    jz   .ri_simpan
+    mov  rax, 1
+    ror  rax, 1
+    mov  r9, 16383
+.ri_simpan:
+    or   r9, r8
+    mov  qword [rbx], rax
+    mov  qword [rbx + 8], r9
+.ri_akhir:
+    jmp  __x7_pulang
+; st0 dibulatkan -> rax bertanda 64 bit (0x8000... bila tidak muat), lalu dibuang
+__x7_ke_bulat:
+    push rcx
+    push rdx
+    push rbx
+    call __x7_frndint
+    mov  rbx, qword [rel __x7_p]
+    mov  rax, qword [rbx]
+    mov  rdx, qword [rbx + 8]
+    add  rbx, 16
+    mov  qword [rel __x7_p], rbx
+    test rax, rax
+    jz   .kb_akhir
+    mov  rcx, rdx
+    and  rcx, 0x7FFF
+    cmp  rcx, 16446
+    jae  .kb_luap
+    sub  rcx, 16446
+    neg  rcx
+    shr  rax, cl
+    test edx, 0x8000
+    jz   .kb_akhir
+    neg  rax
+    jmp  .kb_akhir
+.kb_luap:
+    mov  rax, 1
+    ror  rax, 1
+.kb_akhir:
+    pop  rbx
+    pop  rdx
+    pop  rcx
+    ret
+__x7_fistpq:
+    push rcx
+    mov  rcx, rax
+    push rax
+    call __x7_ke_bulat
+    mov  qword [rcx], rax
+    pop  rax
+    pop  rcx
+    ret
+__x7_fistpd:
+    push rcx
+    push rdx
+    mov  rcx, rax
+    push rax
+    call __x7_ke_bulat
+    movsxd rdx, eax
+    cmp  rdx, rax
+    je   .id_muat
+    mov  eax, 0x80000000
+.id_muat:
+    mov  dword [rcx], eax
+    pop  rax
+    pop  rdx
+    pop  rcx
+    ret
+; st0 -> double di [rax], dibulatkan menurut __x7_cw, lalu dibuang
+__x7_fstpq:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    mov  r11, rax
+    mov  rbx, qword [rel __x7_p]
+    mov  rax, qword [rbx]
+    mov  r9, qword [rbx + 8]
+    add  rbx, 16
+    mov  qword [rel __x7_p], rbx
+    mov  r8, r9
+    and  r8, 0x8000
+    and  r9, 0x7FFF
+    test rax, rax
+    jz   .sq_nol
+    cmp  r9, 0x7FFF
+    je   .sq_khusus
+    sub  r9, 15360
+    ; r9 = pangkat double. Bit yang dibuang: 11, ditambah bila hasilnya denormal
+    mov  ecx, 11
+    cmp  r9, 0x7FF
+    jge  .sq_luap
+    test r9, r9
+    jg   .sq_normal
+    sub  rcx, r9
+    inc  rcx
+    xor  r9, r9
+    cmp  rcx, 65
+    jb   .sq_normal
+    mov  ecx, 65
+.sq_normal:
+    cmp  rcx, 64
+    jae  .sq_debu
+    mov  r10, rcx
+    neg  rcx
+    mov  rdx, rax
+    shl  rdx, cl
+    mov  rcx, r10
+    shr  rax, cl
+    jmp  .sq_bulat
+.sq_debu:
+    mov  rdx, rax
+    cmp  rcx, 64
+    ja   .sq_debu2
+    xor  eax, eax
+    jmp  .sq_bulat
+.sq_debu2:
+    mov  edx, 1
+    xor  eax, eax
+.sq_bulat:
+    test rdx, rdx
+    jz   .sq_susun
+    call __x7_naik
+    add  rax, rdx
+.sq_susun:
+    ; bit 52 yang menyala (juga karena pembulatan) menambah pangkat satu
+    test r9, r9
+    jz   .sq_gabung
+    dec  r9
+.sq_gabung:
+    shl  r9, 52
+    add  rax, r9
+    mov  rcx, rax
+    shr  rcx, 52
+    cmp  rcx, 0x7FF
+    jae  .sq_luap
+    jmp  .sq_tanda
+.sq_luap:
+    ; terlalu besar: tak hingga, atau double terbesar bila pembulatannya menjauhinya
+    or   word [rel __x7_sw], 0x20
+    movzx ecx, word [rel __x7_cw]
+    shr  ecx, 10
+    and  ecx, 3
+    mov  rax, 0x7FF0000000000000
+    jz   .sq_tanda
+    cmp  ecx, 3
+    je   .sq_maks
+    cmp  ecx, 1
+    je   .sq_lb
+    test r8, r8
+    jz   .sq_tanda
+    jmp  .sq_maks
+.sq_lb:
+    test r8, r8
+    jnz  .sq_tanda
+.sq_maks:
+    dec  rax
+    jmp  .sq_tanda
+.sq_khusus:
+    btr  rax, 63
+    shr  rax, 11
+    mov  rcx, 0x7FF0000000000000
+    test rax, rax
+    jz   .sq_inf
+    bts  rax, 51
+.sq_inf:
+    or   rax, rcx
+.sq_tanda:
+    shl  r8, 48
+    or   rax, r8
+    jmp  .sq_tulis
+.sq_nol:
+    mov  rax, r8
+    shl  rax, 48
+.sq_tulis:
+    mov  qword [r11], rax
+    jmp  __x7_pulang
+; bandingkan st0 dengan st1: __x7_banding = 0 kurang (atau NaN), 1 sama, 2 lebih. st0 dibuang
+__x7_fcomip:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    call __x7_ambil2
+    mov  edx, 0
+    ; NaN
+    cmp  r9, 0x7FFF
+    jne  .cp_a
+    lea  rcx, [rax + rax]
+    test rcx, rcx
+    jnz  .cp_simpan
+.cp_a:
+    cmp  r10, 0x7FFF
+    jne  .cp_b
+    lea  rcx, [rbx + rbx]
+    test rcx, rcx
+    jnz  .cp_simpan
+.cp_b:
+    mov  edx, 1
+    mov  rcx, rax
+    or   rcx, rbx
+    jz   .cp_simpan
+    ; nol dianggap positif
+    test rax, rax
+    jnz  .cp_c
+    xor  r8, r8
+.cp_c:
+    test rbx, rbx
+    jnz  .cp_d
+    xor  r11, r11
+.cp_d:
+    cmp  r11, r8
+    je   .cp_searah
+    ; beda tanda: yang positif lebih besar
+    mov  edx, 2
+    test r11, r11
+    jz   .cp_simpan
+    xor  edx, edx
+    jmp  .cp_simpan
+.cp_searah:
+    cmp  r10, r9
+    ja   .cp_lebih
+    jb   .cp_kurang
+    cmp  rbx, rax
+    je   .cp_simpan
+    ja   .cp_lebih
+.cp_kurang:
+    xor  edx, edx
+    jmp  .cp_balik
+.cp_lebih:
+    mov  edx, 2
+.cp_balik:
+    test r8, r8
+    jz   .cp_simpan
+    xor  edx, 2
+.cp_simpan:
+    mov  word [rel __x7_banding], dx
+    call __x7_buang
+    jmp  __x7_pulang
+; st0 = sisa st0 / st1, tepat, bertanda st0. Selalu selesai sekali jalan, jadi C2 = 0
+__x7_fprem:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    and  word [rel __x7_sw], 0xFBFF
+    ; rbx, r10 = st0; rax, r9 = st1
+    call __x7_ambil2
+    cmp  r10, 0x7FFF
+    je   .rm_nan
+    test rax, rax
+    jz   .rm_nan
+    cmp  r9, 0x7FFF
+    je   .rm_kb
+    test rbx, rbx
+    jz   .rm_akhir
+    mov  rcx, r10
+    sub  rcx, r9
+    jl   .rm_akhir
+.rm_putar:
+    ; rbx = rbx mod rax untuk satu bit hasil bagi
+    cmp  rbx, rax
+    jb   .rm_k
+    sub  rbx, rax
+.rm_k:
+    test rcx, rcx
+    jz   .rm_norm
+    dec  rcx
+    test rbx, rbx
+    js   .rm_luap
+    add  rbx, rbx
+    jmp  .rm_putar
+.rm_luap:
+    ; bit ke-65: pasti lebih besar dari pembagi
+    add  rbx, rbx
+    sub  rbx, rax
+    jmp  .rm_k
+.rm_norm:
+    test rbx, rbx
+    jz   .rm_nol
+    bsr  rdx, rbx
+    mov  ecx, 63
+    sub  rcx, rdx
+    shl  rbx, cl
+    sub  r9, rcx
+    mov  r10, r9
+    jmp  .rm_akhir
+.rm_nol:
+    xor  r10, r10
+.rm_akhir:
+    mov  rdx, qword [rel __x7_p]
+    or   r10, r11
+    mov  qword [rdx], rbx
+    mov  qword [rdx + 8], r10
+    jmp  __x7_pulang
+.rm_kb:
+    lea  rcx, [rax + rax]
+    test rcx, rcx
+    jz   .rm_akhir
+.rm_nan:
+    call __x7_nan
+    mov  rdx, qword [rel __x7_p]
+    mov  qword [rdx], rax
+    mov  qword [rdx + 8], rcx
+    jmp  __x7_pulang
+; st0 = st0 * 2^(st1 dibulatkan ke arah nol)
+__x7_fscale:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    ; rbx, r10 = st0; rax, r9 = st1
+    call __x7_ambil2
+    cmp  r10, 0x7FFF
+    je   .sk_atas
+    test rbx, rbx
+    jz   .sk_nolk
+    cmp  r9, 0x7FFF
+    je   .sk_tak
+    test rax, rax
+    jz   .sk_akhir
+    cmp  r9, 16383
+    jb   .sk_akhir
+    mov  ecx, 32767
+    cmp  r9, 16399
+    jae  .sk_besar
+    mov  ecx, 16446
+    sub  rcx, r9
+    shr  rax, cl
+    mov  rcx, rax
+.sk_besar:
+    test r8, r8
+    jz   .sk_plus
+    neg  rcx
+.sk_plus:
+    add  rcx, r10
+    mov  rax, rbx
+    xor  edx, edx
+    mov  r8, r11
+    call __x7_bulat
+.sk_simpan:
+    mov  rdx, qword [rel __x7_p]
+    mov  qword [rdx], rax
+    mov  qword [rdx + 8], rcx
+.sk_akhir:
+    jmp  __x7_pulang
+.sk_atas:
+    ; tak hingga * 2^(-tak hingga) = NaN
+    cmp  r9, 0x7FFF
+    jne  .sk_akhir
+    xor  r8, 0x8000
+.sk_nolk:
+    ; 0 * 2^(tak hingga) = NaN
+    cmp  r9, 0x7FFF
+    jne  .sk_akhir
+    lea  rcx, [rax + rax]
+    test rcx, rcx
+    jnz  .sk_nan
+    test r8, r8
+    jnz  .sk_akhir
+    jmp  .sk_nan
+.sk_tak:
+    lea  rcx, [rax + rax]
+    test rcx, rcx
+    jnz  .sk_nan
+    test r8, r8
+    jnz  .sk_jadi0
+    mov  rax, 1
+    ror  rax, 1
+    mov  ecx, 0x7FFF
+    or   rcx, r11
+    jmp  .sk_simpan
+.sk_jadi0:
+    xor  eax, eax
+    mov  rcx, r11
+    jmp  .sk_simpan
+.sk_nan:
+    call __x7_nan
+    jmp  .sk_simpan
+; deret pangkat: st0 = k[0] + st0 * (k[1] + st0 * (...)). rax = tabel tword, rcx = banyaknya
+__x7_deret:
+    push rax
+    push rcx
+    push rdx
+    lea  rdx, [rcx + rcx*4 - 5]
+    lea  rax, [rax + rdx*2]
+    call __x7_fldt
+.dr_lp:
+    dec  rcx
+    jz   .dr_akhir
+    sub  rax, 10
+    call __x7_fld1st
+    call __x7_fmulp
+    call __x7_fldt
+    call __x7_faddp
+    jmp  .dr_lp
+.dr_akhir:
+    call __x7_fstp1
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+; st1 = st1 * log2(st0), st0 dibuang
+__x7_fyl2x:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    sub  rsp, 16
+    mov  rdx, qword [rel __x7_p]
+    mov  rax, qword [rdx]
+    mov  rcx, qword [rdx + 8]
+    cmp  rcx, 0x7FFF
+    je   .yl_atas
+    test rax, rax
+    jz   .yl_nol
+    test ecx, 0x8000
+    jnz  .yl_nan
+    ; x = m * 2^n dengan m di antara akar 1/2 dan akar 2
+    lea  rbx, [rcx - 16383]
+    mov  ecx, 16383
+    mov  rdx, 0xB504F333F9DE6484
+    cmp  rax, rdx
+    jbe  .yl_m
+    dec  rcx
+    inc  rbx
+.yl_m:
+    mov  rdx, qword [rel __x7_p]
+    mov  qword [rdx + 8], rcx
+    ; s = (m - 1) / (m + 1); log2 m = 2/ln 2 * (s + s^3/3 + s^5/5 + ...)
+    call __x7_fld0
+    call __x7_satu
+    call __x7_faddp
+    call __x7_fxch
+    call __x7_satu
+    call __x7_fsubp
+    call __x7_fxch
+    call __x7_fdivp
+    call __x7_fld0
+    call __x7_fld0
+    call __x7_fmulp
+    lea  rax, [rel __x7_klog]
+    mov  ecx, 14
+    call __x7_deret
+    call __x7_fmulp
+    test rbx, rbx
+    jz   .yl_kali
+    mov  qword [rsp], rbx
+    mov  rax, rsp
+    call __x7_fildq
+    call __x7_faddp
+.yl_kali:
+    call __x7_fmulp
+    jmp  .yl_akhir
+.yl_atas:
+    lea  rcx, [rax + rax]
+    test rcx, rcx
+    jnz  .yl_nan
+    call __x7_fmulp
+    jmp  .yl_akhir
+.yl_nol:
+    ; log2(0) = -tak hingga
+    mov  rax, 1
+    ror  rax, 1
+    mov  qword [rdx], rax
+    mov  qword [rdx + 8], 0xFFFF
+    call __x7_fmulp
+    jmp  .yl_akhir
+.yl_nan:
+    call __x7_nan
+    mov  rdx, qword [rel __x7_p]
+    mov  qword [rdx], rax
+    mov  qword [rdx + 8], rcx
+    call __x7_fmulp
+.yl_akhir:
+    add  rsp, 16
+    pop  rbx
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+; st0 = 2^st0 - 1, untuk |st0| <= 1
+__x7_f2xm1:
+    push rax
+    push rcx
+    mov  rax, qword [rel __x7_p]
+    mov  rcx, qword [rax + 8]
+    and  rcx, 0x7FFF
+    cmp  rcx, 0x7FFF
+    je   .fx_khusus
+    cmp  qword [rax], 0
+    je   .fx_akhir
+    call __x7_ln2
+    call __x7_fmulp
+    call __x7_fld0
+    lea  rax, [rel __x7_kexp]
+    mov  ecx, 20
+    call __x7_deret
+    call __x7_fmulp
+.fx_akhir:
+    pop  rcx
+    pop  rax
+    ret
+.fx_khusus:
+    ; 2^(-tak hingga) - 1 = -1
+    mov  rcx, qword [rax]
+    add  rcx, rcx
+    test rcx, rcx
+    jnz  .fx_akhir
+    test qword [rax + 8], 0x8000
+    jz   .fx_akhir
+    mov  qword [rax + 8], 0xBFFF
+    jmp  .fx_akhir
+; sisa bagi pi/2 dengan pi 66 bit, sama seperti x87. rax = kuadran, st0 = sisa di antara -pi/4 dan pi/4
+__x7_kuadran:
+    push rcx
+    push rdx
+    push rbx
+    push r8
+    push r9
+    push r10
+    push r11
+    mov  rdx, qword [rel __x7_p]
+    mov  rbx, qword [rdx]
+    mov  rcx, qword [rdx + 8]
+    mov  r8, rcx
+    and  r8, 0x8000
+    and  rcx, 0x7FFF
+    xor  eax, eax
+    ; di bawah pi/4 tidak ada yang dikurangi
+    cmp  rcx, 16382
+    jb   .kd_akhir
+    ja   .kd_kurangi
+    mov  r9, 0xC90FDAA22168C235
+    cmp  rbx, r9
+    jb   .kd_akhir
+.kd_kurangi:
+    ; r11:r10 = mantisa * 16; pi/2 = 0xC:0x90FDAA22168C234C, bobot bit terbawahnya 2^-67
+    mov  r10, rbx
+    shl  r10, 4
+    mov  r11, rbx
+    shr  r11, 60
+    mov  rbx, r8
+    mov  r9, 0x90FDAA22168C234C
+    sub  rcx, 16383
+    jns  .kd_putar
+    ; pangkat -1: nilainya setengah dari r11:r10
+    mov  rdx, r11
+    shl  rdx, 63
+    shr  r10, 1
+    or   r10, rdx
+    shr  r11, 1
+    xor  ecx, ecx
+.kd_putar:
+    add  rax, rax
+    cmp  r11, 12
+    jb   .kd_tidak
+    ja   .kd_ambil
+    cmp  r10, r9
+    jb   .kd_tidak
+.kd_ambil:
+    sub  r10, r9
+    sbb  r11, 12
+    inc  rax
+.kd_tidak:
+    test rcx, rcx
+    jz   .kd_selesai
+    dec  rcx
+    add  r10, r10
+    adc  r11, r11
+    jmp  .kd_putar
+.kd_selesai:
+    ; lebih dari pi/4: kurangi pi/2 sekali lagi, hasilnya berbalik tanda
+    mov  rdx, 0x487ED5110B4611A6
+    cmp  r11, 6
+    jb   .kd_susun
+    ja   .kd_lebih
+    cmp  r10, rdx
+    jbe  .kd_susun
+.kd_lebih:
+    inc  rax
+    xor  r8, 0x8000
+    sub  r9, r10
+    mov  edx, 12
+    sbb  rdx, r11
+    mov  r10, r9
+    mov  r11, rdx
+.kd_susun:
+    ; r11:r10 (paling banyak 68 bit) -> 80 bit
+    push rdi
+    mov  rdi, rax
+    mov  rax, r11
+    or   rax, r10
+    jz   .kd_nol
+    mov  rcx, 16383 + 60
+    mov  rax, r11
+    mov  rdx, r10
+    test rax, rax
+    jnz  .kd_norm
+    mov  rax, r10
+    xor  edx, edx
+    sub  rcx, 64
+.kd_norm:
+    bsr  r9, rax
+    mov  r10, rcx
+    mov  ecx, 63
+    sub  rcx, r9
+    jz   .kd_rata
+    sub  r10, rcx
+    mov  r9, rdx
+    shl  rax, cl
+    shl  rdx, cl
+    neg  rcx
+    shr  r9, cl
+    or   rax, r9
+.kd_rata:
+    mov  rcx, r10
+    call __x7_bulat
+    jmp  .kd_simpan
+.kd_nol:
+    mov  rcx, r8
+.kd_simpan:
+    mov  rdx, qword [rel __x7_p]
+    mov  qword [rdx], rax
+    mov  qword [rdx + 8], rcx
+    ; x negatif: -(q * pi/2 + r) = (-q) * pi/2 - r
+    mov  rax, rdi
+    pop  rdi
+    test rbx, rbx
+    jz   .kd_akhir
+    neg  rax
+.kd_akhir:
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rbx
+    pop  rdx
+    pop  rcx
+    ret
+; rcx = 0 untuk sin, 1 untuk cos
+__x7_fsin:
+    push rcx
+    xor  ecx, ecx
+    jmp  __x7_lingkar
+__x7_fcos:
+    push rcx
+    mov  ecx, 1
+__x7_lingkar:
+    push rax
+    push rdx
+    push rbx
+    and  word [rel __x7_sw], 0xFBFF
+    mov  rdx, qword [rel __x7_p]
+    mov  rax, qword [rdx + 8]
+    and  rax, 0x7FFF
+    cmp  rax, 0x7FFF
+    je   .lk_nan
+    ; 2^63 ke atas: x87 menyerah, st0 tidak berubah
+    cmp  rax, 16446
+    jae  .lk_akhir
+    call __x7_kuadran
+    lea  rbx, [rax + rcx]
+    test ebx, 1
+    jnz  .lk_kos
+    ; sin r = r * (1 - r^2/3! + ...)
+    call __x7_fld0
+    call __x7_fld0
+    call __x7_fmulp
+    lea  rax, [rel __x7_ksin]
+    mov  ecx, 11
+    call __x7_deret
+    call __x7_fmulp
+    jmp  .lk_balik
+.lk_kos:
+    call __x7_fld0
+    call __x7_fmulp
+    lea  rax, [rel __x7_kcos]
+    mov  ecx, 12
+    call __x7_deret
+.lk_balik:
+    test ebx, 2
+    jz   .lk_akhir
+    call __x7_fchs
+    jmp  .lk_akhir
+.lk_nan:
+    call __x7_nan
+    mov  qword [rdx], rax
+    mov  qword [rdx + 8], rcx
+.lk_akhir:
+    pop  rbx
+    pop  rdx
+    pop  rax
+    pop  rcx
+    ret
+"
+}
+
+fungsi a6_data_x87() {
+    kembali "    align 8
+__x7_p: dq __x7_st + 1024
+__x7_cw: dw 0x037F
+__x7_sw: dw 0
+__x7_banding: dw 0, 0
+__x7_k1:
+    dq 0x8000000000000000
+    dw 0x3FFF
+__x7_klg2:
+    dq 0x9A209A84FBCFF799
+    dw 0x3FFD
+__x7_kln2:
+    dq 0xB17217F7D1CF79AC
+    dw 0x3FFE
+__x7_klog:
+    dq 0xB8AA3B295C17F0BC
+    dw 0x4000
+    dq 0xF6384EE1D01FEBA5
+    dw 0x3FFE
+    dq 0x93BB62877CDFF3C9
+    dw 0x3FFE
+    dq 0xD30BB153D6F6C9FB
+    dw 0x3FFD
+    dq 0xA42589EBE01547C3
+    dw 0x3FFD
+    dq 0x864D424CA0116943
+    dw 0x3FFD
+    dq 0xE347AB4698BB00E7
+    dw 0x3FFC
+    dq 0xC4F9D8B4A67FEFB7
+    dw 0x3FFC
+    dq 0xADCD64DBA1F86A1A
+    dw 0x3FFC
+    dq 0x9B81E0FA687FF325
+    dw 0x3FFC
+    dq 0x8CB27637E4A486A7
+    dw 0x3FFC
+    dq 0x80766BF04010A777
+    dw 0x3FFC
+    dq 0xEC5F040BFAFFEC75
+    dw 0x3FFB
+    dq 0xDADCB7E52AC70A5A
+    dw 0x3FFB
+__x7_kexp:
+    dq 0x8000000000000000
+    dw 0x3FFF
+    dq 0x8000000000000000
+    dw 0x3FFE
+    dq 0xAAAAAAAAAAAAAAAB
+    dw 0x3FFC
+    dq 0xAAAAAAAAAAAAAAAB
+    dw 0x3FFA
+    dq 0x8888888888888889
+    dw 0x3FF8
+    dq 0xB60B60B60B60B60B
+    dw 0x3FF5
+    dq 0xD00D00D00D00D00D
+    dw 0x3FF2
+    dq 0xD00D00D00D00D00D
+    dw 0x3FEF
+    dq 0xB8EF1D2AB6399C7D
+    dw 0x3FEC
+    dq 0x93F27DBBC4FAE397
+    dw 0x3FE9
+    dq 0xD7322B3FAA271C7F
+    dw 0x3FE5
+    dq 0x8F76C77FC6C4BDAA
+    dw 0x3FE2
+    dq 0xB092309D43684BE5
+    dw 0x3FDE
+    dq 0xC9CBA54603E4E906
+    dw 0x3FDA
+    dq 0xD73F9F399DC0F88F
+    dw 0x3FD6
+    dq 0xD73F9F399DC0F88F
+    dw 0x3FD2
+    dq 0xCA963B81856A5359
+    dw 0x3FCE
+    dq 0xB413C31DCBECBBDE
+    dw 0x3FCA
+    dq 0x97A4DA340A0AB926
+    dw 0x3FC6
+    dq 0xF2A15D201011283D
+    dw 0x3FC1
+__x7_ksin:
+    dq 0x8000000000000000
+    dw 0x3FFF
+    dq 0xAAAAAAAAAAAAAAAB
+    dw 0xBFFC
+    dq 0x8888888888888889
+    dw 0x3FF8
+    dq 0xD00D00D00D00D00D
+    dw 0xBFF2
+    dq 0xB8EF1D2AB6399C7D
+    dw 0x3FEC
+    dq 0xD7322B3FAA271C7F
+    dw 0xBFE5
+    dq 0xB092309D43684BE5
+    dw 0x3FDE
+    dq 0xD73F9F399DC0F88F
+    dw 0xBFD6
+    dq 0xCA963B81856A5359
+    dw 0x3FCE
+    dq 0x97A4DA340A0AB926
+    dw 0xBFC6
+    dq 0xB8DC77B6E7AB8C5F
+    dw 0x3FBD
+__x7_kcos:
+    dq 0x8000000000000000
+    dw 0x3FFF
+    dq 0x8000000000000000
+    dw 0xBFFE
+    dq 0xAAAAAAAAAAAAAAAB
+    dw 0x3FFA
+    dq 0xB60B60B60B60B60B
+    dw 0xBFF5
+    dq 0xD00D00D00D00D00D
+    dw 0x3FEF
+    dq 0x93F27DBBC4FAE397
+    dw 0xBFE9
+    dq 0x8F76C77FC6C4BDAA
+    dw 0x3FE2
+    dq 0xC9CBA54603E4E906
+    dw 0xBFDA
+    dq 0xD73F9F399DC0F88F
+    dw 0x3FD2
+    dq 0xB413C31DCBECBBDE
+    dw 0xBFCA
+    dq 0xF2A15D201011283D
+    dw 0x3FC1
+    dq 0x8671CB6DBFC294A3
+    dw 0xBFB9
+    align 8
+"
 }
 
 // membuang yang tidak terpakai
@@ -23613,7 +27579,9 @@ fungsi rk_rakit(asm_teks, target, mode) {
     // rakit lalu tulis ke berkas target (mode 1), atau ke memori dan kembalikan nomor berkasnya (mode 2).
     // Hasil 0 berarti ada yang tidak dikenal; RK_baris_gagal berisi barisnya
     angka hasil = 0
+    jika CG_arm64 == 1 maka asm_teks = asm_teks + a6_runtime(asm_teks) akhir
     mentah {
+        A6 = CG_arm64
         angka64 n = panjang(asm_teks)
         angka64 muat = n * 4 + 1048576
         angka64 butir = 4096
@@ -23644,22 +27612,32 @@ fungsi rk_rakit(asm_teks, target, mode) {
         RK_op = alamat(op)
         rk_kamus()
         penunjuk<angka8> awal = alamat(asm_teks)
+        // kernel ARM64 bisa memakai halaman sampai 64 KB
+        angka64 halaman = 4096
+        jika A6 == 1 maka
+            a6_siapkan()
+            halaman = 65536
+        akhir
         angka64 g = rk_blok(alamat(awal), 0, 0, 0)
         jika g == 0 maka
-            jika rk_ringkas() == 1 maka
+            angka64 ringkas = 0
+            jika A6 == 1 maka ringkas = a6_ringkas() selain ringkas = rk_ringkas() akhir
+            jika ringkas == 1 maka
                 penunjuk<angka64> geser = RK_lompat
                 angka64 n_kode = RK_kode - RK_kode0 + geser[(RK_lompat - RK_lompat0) / 32]
                 angka64 n_data = RK_data - RK_data0
                 angka64 f_data = bitAND(240 + n_kode + 15, 0 - 16)
                 angka64 a_data = 0x400000 + f_data
-                jika bitAND(240 + n_kode, 4095) != 0 maka a_data += 4096 akhir
+                jika bitAND(240 + n_kode, halaman - 1) != 0 maka a_data += halaman akhir
                 angka64 a_bss = bitAND(a_data + n_data + 15, 0 - 16)
                 angka64 besar = f_data + n_data
                 angka64 k = syscall(9, 0, besar, 3, 34, 0 - 1, 0)
                 jika k < 0 maka lempar("memori tidak cukup untuk merakit") akhir
                 rk_salin(k + f_data, RK_data0, n_data)
                 penunjuk<angka8> biner = k
-                jika rk_susun(biner, a_data, a_bss, f_data) == 1 dan rk_kepala(biner, n_kode, n_data, a_data, f_data, a_bss) == 1 maka
+                angka64 tersusun = 0
+                jika A6 == 1 maka tersusun = a6_susun(biner, a_data, a_bss, f_data) selain tersusun = rk_susun(biner, a_data, a_bss, f_data) akhir
+                jika tersusun == 1 dan rk_kepala(biner, n_kode, n_data, a_data, f_data, a_bss) == 1 maka
                     hasil = rk_simpan(k, besar, target, mode)
                 akhir
                 syscall(11, k, besar)
@@ -23758,12 +27736,25 @@ fungsi rakit_biner(nasm, dir, biner) {
     kembali 0
 }
 
-// ---------------------------------------------------------------- kotak pasir (loopc --kotak)
+// kotak pasir (loopc --kotak)
 // Program memasang saringan seccomp sendiri sebelum baris pertamanya jalan. Yang boleh hanya daftar
 // panggilan sistem yang dipakai runtime; sisanya gagal dengan EPERM. Saringan tidak bisa dilepas lagi,
 // juga oleh mentah { } atau asm, dan ikut ke proses anak tugas.
 teks  CG_kotak = ""
 angka CG_kotak_izin = 0      // 1 perintah, 2 berkas, 4 jaringan
+
+angka CG_arm64 = 0           // 1: hasilnya biner ARM64 (--arm64, atau loopc berjalan di mesin ARM64)
+
+fungsi a6_mesin_ini() {
+    // 1 bila mesin ini ARM64 (uname -m = aarch64)
+    angka h = 0
+    mentah {
+        penunjuk<angka8> u = alokasi(400)
+        jika syscall(63, u) == 0 dan u[260] == 97 dan u[261] == 97 dan u[262] == 114 maka h = 1 akhir
+        bebas(u)
+    }
+    kembali h
+}
 
 fungsi cg_kotak_izin(daftar) {
     angka h = 0
@@ -23794,10 +27785,24 @@ fungsi cg_kotak_saringan(izin) {
     akhir
     // simbolik: ["ld", posisi], ["jeq"/"jset"/"jge", k, label benar, label salah], ["ret", k], ["label", nama]
     larik s = [["ld", 4], ["jeq", 3221225534, "", "mati"], ["ld", 0], ["jge", 1073741824, "mati", ""]]
-    s = tambah(s, ["jeq", 16, "ioctl", ""])
+    angka no_ioctl = 16
+    angka no_openat = 257
+    jika CG_arm64 == 1 maka
+        // yang dilihat kernel nomor ARM64, juga dari rutin penggantinya (open menjadi openat)
+        s = [["ld", 4], ["jeq", 3221225655, "", "mati"], ["ld", 0]]
+        no_ioctl = 29
+        no_openat = 56
+        larik ubah = []
+        untuk n86 dalam dasar {
+            angka na = a6_nomor(n86)
+            jika na >= 0 dan na != 29 dan (na != 56 atau bitAND(izin, 2) != 0) dan cg_ud_ada(ubah, na) == 0 maka ubah = tambah(ubah, na) akhir
+        }
+        dasar = ubah
+    akhir
+    s = tambah(s, ["jeq", no_ioctl, "ioctl", ""])
     jika bitAND(izin, 2) == 0 maka
-        s = tambah(s, ["jeq", 2, "buka1", ""])
-        s = tambah(s, ["jeq", 257, "buka2", ""])
+        jika CG_arm64 == 0 maka s = tambah(s, ["jeq", 2, "buka1", ""]) akhir
+        s = tambah(s, ["jeq", no_openat, "buka2", ""])
     akhir
     untuk n dalam dasar { s = tambah(s, ["jeq", n, "boleh", ""]) }
     s = tambah(s, ["ret", 327681])
@@ -23889,6 +27894,21 @@ __kotak_lewat:")
 }
 
 fungsi utama(argv) {
+    CG_arm64 = a6_mesin_ini()
+    angka mesin = CG_arm64
+    // --arm64 dan --x86-64: sasaran, dibaca lebih dulu supaya bisa digabung dengan pilihan lain
+    larik argv_bersih = []
+    angka iv = 0
+    selama iv < panjang(argv) {
+        jika iv > 0 dan iv < 4 dan (argv[iv] == "--arm64" atau argv[iv] == "--x86-64") maka
+            CG_arm64 = 0
+            jika argv[iv] == "--arm64" maka CG_arm64 = 1 akhir
+        selain
+            argv_bersih = _dorong(argv_bersih, argv[iv])
+        akhir
+        iv += 1
+    }
+    argv = argv_bersih
     // --kotak dan --izin=...: dibaca dan dibuang dari argv sebelum yang lain
     selama panjang(argv) > 1 dan (argv[1] == "--kotak" atau mulaiDengan(argv[1], "--izin=")) {
         CG_kotak = "aktif"
@@ -23905,6 +27925,7 @@ fungsi utama(argv) {
         cetak "loopc program.lp [argumen...]     compile lalu jalankan; bila salah, menunggu diperbaiki"
         cetak "loopc program.lp -o program       compile jadi biner"
         cetak "loopc program.lp -o program.nasm  tulis assembly-nya saja"
+        cetak "loopc --arm64 program.lp -o program   compile untuk Linux ARM64 (Raspberry Pi, Android/Termux)"
         cetak "loopc --cek program.lp           periksa kontrak saja, tanpa membuat biner"
         cetak "loopc --awasi program.lp         periksa ulang setiap kali berkas disimpan"
         cetak "loopc --kontrak program.lp        tampilkan syarat dan janji setiap fungsi"
@@ -23975,6 +27996,8 @@ fungsi utama(argv) {
         kembali 0
     akhir
 
+    jika CG_arm64 == 1 dan panjang(RD_luar) > 0 maka utama_galat("Error: program yang memanggil C belum bisa dibuat untuk ARM64") akhir
+    jika CG_arm64 != mesin dan keluaran == "" maka utama_galat("Error: hasilnya untuk mesin lain, jadi tidak bisa langsung dijalankan di sini. Pakai -o program lalu pindahkan binernya") akhir
     jika panjang(RD_luar) == 0 maka
         jika keluaran != "" maka
             angka jadi = rk_rakit(nasm, keluaran, 1)
@@ -23987,6 +28010,7 @@ fungsi utama(argv) {
         akhir
     akhir
 
+    jika CG_arm64 == 1 dan RK_baris_gagal != "" maka utama_galat("Error: '" + trim(RK_baris_gagal) + "' belum didukung untuk ARM64") akhir
     // dari sini ke bawah butuh nasm dan ld, kecuali bila hanya berkas memori yang ditolak sistem
     jika panjang(RD_luar) > 0 atau RK_baris_gagal != "" maka
         jika eksekusi("command -v nasm >/dev/null && command -v ld >/dev/null") != 0 maka
@@ -23994,7 +28018,7 @@ fungsi utama(argv) {
             utama_galat("Error: '" + trim(RK_baris_gagal) + "' di asm { } tidak dikenal perakit bawaan. Benahi, atau pasang nasm dan ld (binutils)")
         akhir
     akhir
-    teks dir = "/tmp/loop-#{_sistemPID()}-#{waktumilisdetik()}"
+    teks dir = "#{folder_sementara()}/loop-#{_sistemPID()}-#{waktumilisdetik()}"
     jika eksekusi("mkdir -m 700 #{dir}") != 0 maka
         utama_galat("Error: tidak bisa membuat folder sementara #{dir}")
     akhir

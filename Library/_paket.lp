@@ -11,7 +11,7 @@ pakai http
 pakai arsip
 pakai berkas
 
-// ------------------------------------------------ paket.lp dan kunci.lp: data Loop, dibaca tanpa dijalankan
+// paket.lp dan kunci.lp: data Loop, dibaca tanpa dijalankan
 
 fungsi _pkToken(s) {
     // teks, nama, dan tanda baca [ ] , =
@@ -130,7 +130,7 @@ fungsi _pkTulisKunci(kunci) {
     berkasTulis("kunci.lp", s + _pkTulisDaftar("kunci", kunci))
 }
 
-// ------------------------------------------------ sumber
+// sumber
 
 fungsi _pkNamaDari(sumber) {
     // github.com/orang/loop-warna -> warna
@@ -217,7 +217,7 @@ fungsi _pkTagUntuk(sumber, versi) {
     lempar("'" + sumber + "' tidak punya versi " + versi)
 }
 
-// ------------------------------------------------ unduh, sidik, pasang
+// unduh, sidik, pasang
 
 fungsi _pkSidik(folder, berkas_) {
     // SHA-256 dari semua berkas, diurutkan namanya: nama, panjang, lalu isinya
@@ -406,7 +406,7 @@ fungsi _pkPasangUlang(proyek, butuh) {
     kembali kunci
 }
 
-// ------------------------------------------------ perintah
+// perintah
 
 fungsi _pkPerintah(arg) {
     teks cara = "loopc paket tambah github.com/orang/loop-nama [versi] | pasang | perbarui [nama] | hapus nama | daftar"

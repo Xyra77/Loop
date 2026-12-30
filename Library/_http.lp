@@ -1,4 +1,4 @@
-// Library/_http.lp: bagian HTTP/1.1 yang dipakai bersama oleh http (klien) dan peladen (server).
+// Library/_http.lp: bagian HTTP/1.1 yang dipakai bersama oleh http (klien) dan server.
 // Isinya diperlakukan sebagai byte mentah, jadi gambar dan arsip aman.
 pakai net
 pakai struktur

@@ -2350,7 +2350,7 @@ fungsi _primaBanyak(daftar) {
     kembali [_tandaObjek(), "kunci_prima", "[KunciPrima | kunci=" + kunci + "]", kunci]
 }
 
-// ---------------------------------------------------------------- tugas dan saluran
+// tugas dan saluran
 // `tugas f(x)` menjalankan f di proses anak, yaitu salinan program yang jalan bersamaan. Jadi tugas tidak
 // berbagi variabel: hasil, galat, dan isi saluran berpindah sebagai salinan. Saluran ada di memori bersama
 // dengan dua eventfd sebagai penghitung: banyaknya pesan yang siap, dan sisa tempat.
@@ -2623,7 +2623,7 @@ fungsi _bacaSemua(fd) {
     }
 }
 
-// ------------------------------------------------ tugas
+// tugas
 
 fungsi _tugasPisah() {
     // [pid, fd baca, fd tulis]. Di proses anak pid-nya 0
@@ -2729,7 +2729,7 @@ fungsi tunggu(t) {
     kembali t[6]
 }
 
-// ------------------------------------------------ saluran
+// saluran
 
 tak_aman fungsi _kunciAmbil(angka64 a) {
     selama 1 == 1 {

@@ -1,4 +1,4 @@
-// Library/io.lp: cetak, baca masukan, dan berkas dengan nama yang mudah. Pakai dengan: pakai io
+// Library/io.lp: cetak, masukan, dan berkas dengan nama mudah. Pakai dengan: pakai io
 
 
 // 1. OUTPUT KONSOL

@@ -1082,7 +1082,7 @@ fungsi _x509Tambah(path) {
 fungsi _x509MuatToko() {
     jika _x509Termuat == 1 maka kembali 0 akhir
     _x509Termuat = 1
-    larik calon = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"]
+    larik calon = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/data/data/com.termux/files/usr/etc/tls/cert.pem"]
     teks dari_env = _sistemEnvGet("SSL_CERT_FILE")
     jika dari_env != "" maka calon = [dari_env] akhir
     untuk p dalam calon { jika _x509Tambah(p) > 0 maka kembali 0 akhir }
@@ -1220,7 +1220,7 @@ fungsi _x509Periksa(daftar, host, t) {
     kembali daun
 }
 
-// ---------------------------------------------------------------- pencabutan (CRL)
+// pencabutan (CRL)
 // Sertifikat server dicocokkan dengan daftar pencabutan dari alamat di sertifikatnya sendiri. Daftar
 // itu ditandatangani CA yang sama, jadi boleh diambil lewat http biasa, dan disimpan sampai jadwal
 // terbitan berikutnya: di memori, dan di ~/.cache/loop/crl. OCSP tidak dipakai lagi oleh banyak CA
@@ -1453,9 +1453,9 @@ fungsi _tlsCekPemilik(kunci, skema, transkrip, sig) {
     kembali salah
 }
 
-// tanda tangan ECDSA P-256 dan kunci privat, untuk sisi server (peladen dengan HTTPS)
+// tanda tangan ECDSA P-256 dan kunci privat, untuk modul server (HTTPS)
 
-// Hitungan dengan kunci rahasia (tanda tangan ECDSA dan ECDHE di peladen) memakai versi waktu-tetap:
+// Hitungan dengan kunci rahasia (tanda tangan ECDSA dan ECDHE di server) memakai versi waktu-tetap:
 // tidak ada cabang atau perbandingan yang bergantung pada nilai rahasia, pilihan dibuat dengan hitungan.
 // Penjumlahan titik memakai rumus lengkap Renes, Costello, dan Batina (2016) untuk a = -3, jadi
 // titik tak hingga dan penggandaan tidak butuh jalan khusus
@@ -1763,19 +1763,19 @@ fungsi _pemKunciEc(s) {
 fungsi _tlsServerSiapkan(path_sertif, path_kunci) {
     // [rantai sertifikat DER, kunci privat]; galat yang jelas bila berkasnya salah atau tidak cocok
     teks s = bacaFileTeks(path_sertif)
-    jika s == "" maka lempar("peladen: sertifikat '" + path_sertif + "' tidak ada atau kosong") akhir
+    jika s == "" maka lempar("server: sertifikat '" + path_sertif + "' tidak ada atau kosong") akhir
     larik rantai = _x509Pem(s)
-    jika panjang(rantai) == 0 maka lempar("peladen: '" + path_sertif + "' tidak berisi sertifikat PEM") akhir
+    jika panjang(rantai) == 0 maka lempar("server: '" + path_sertif + "' tidak berisi sertifikat PEM") akhir
     larik daun = _x509Urai(rantai[0])
     larik pub = daun[6]
-    jika pub[0] != "p256" maka lempar("peladen: sertifikat harus memakai kunci ECDSA P-256, kunci RSA dan kurva lain belum didukung") akhir
+    jika pub[0] != "p256" maka lempar("server: sertifikat harus memakai kunci ECDSA P-256, kunci RSA dan kurva lain belum didukung") akhir
     teks k = bacaFileTeks(path_kunci)
-    jika k == "" maka lempar("peladen: kunci '" + path_kunci + "' tidak ada atau kosong") akhir
+    jika k == "" maka lempar("server: kunci '" + path_kunci + "' tidak ada atau kosong") akhir
     larik d = _pemKunciEc(k)
     larik kv = _ecKurva("p256")
     larik xy = _ecAffine(kv, _ecKaliG(kv, _bnPas(_bnDariBytes(d, 0, 32), panjang(kv[1][0]))))
     jika _bnKeBytes(xy[0], 32) != pub[1] atau _bnKeBytes(xy[1], 32) != pub[2] maka
-        lempar("peladen: kunci privat '" + path_kunci + "' bukan pasangan sertifikat '" + path_sertif + "'")
+        lempar("server: kunci privat '" + path_kunci + "' bukan pasangan sertifikat '" + path_sertif + "'")
     akhir
     kembali [rantai, d]
 }

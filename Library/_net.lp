@@ -1,4 +1,4 @@
-// Library/_net.lp: isi modul net untuk program native: TCP, DNS, HTTP, dan TLS 1.3 langsung di atas syscall.
+// Library/_net.lp: isi modul net: TCP, DNS, HTTP, TLS 1.3 di atas syscall.
 // Dimuat otomatis menggantikan net.lp; interpreter tidak memakainya.
 
 pakai _tls
@@ -317,6 +317,8 @@ fungsi _dnsServers() {
         kembali hasil
     akhir
     teks isi = bacaFileTeks("/etc/resolv.conf")
+    // Android tidak punya berkas itu; Termux menaruhnya di foldernya sendiri
+    jika isi == "" maka isi = bacaFileTeks("/data/data/com.termux/files/usr/etc/resolv.conf") akhir
     larik baris = pisah(isi, "\n")
     angka i = 0
     selama i < panjang(baris) {

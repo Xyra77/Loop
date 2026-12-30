@@ -4363,7 +4363,7 @@ static Val *evaluasi(Node *n, Env *env) {
     // modul ini memakai sintaks yang hanya dikenal compiler
     static const char *khusus_loopc[] = {
         "json",  "csv",  "struktur", "matematika", "ml",        "acak",
-        "waktu", "berkas", "http",   "peladen",    "templat",   "basisdata",
+        "waktu", "berkas", "http",   "server",    "templat",   "basisdata",
         "sandi", "cli",  "terminal", "uji",        NULL};
     for (int i = 0; khusus_loopc[i]; i++) {
       if (strcmp(khusus_loopc[i], n->str) == 0) {

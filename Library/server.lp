@@ -1,9 +1,9 @@
-// Library/peladen.lp: server HTTP. Pakai dengan: pakai peladen
+// Library/server.lp: server HTTP. Pakai dengan: pakai server
 //
 //   fungsi salam(m) { kembali "<h1>Halo</h1>" }
-//   milik p = peladenBaru()
-//   peladenRute(p, "GET", "/", salam)
-//   peladenJalan(p, 8080)
+//   milik p = serverBaru()
+//   serverRute(p, "GET", "/", salam)
+//   serverJalan(p, 8080)
 //
 // Fungsi rute menerima permintaan m (dibaca dengan mintaParam, mintaKueri, mintaForm, mintaJson, ...)
 // dan mengembalikan teks HTML atau hasil balasTeks, balasJson, balasAlih, balasBerkas, dan kawan-kawan.
@@ -15,41 +15,41 @@
 pakai _http
 pakai json
 
-// peladen: [tanda, nama, teks, rute, folder, pilihan, jalan]
-fungsi peladenBaru(pilihan) {
+// server: [tanda, nama, teks, rute, folder, pilihan, jalan]
+fungsi serverBaru(pilihan) {
     // pilihan (kamus): maks = ukuran isi terbesar (1 MB), waktu = batas detik per permintaan (15),
     // catat = cetak tiap permintaan (benar), sertifikat dan kunci = berkas PEM untuk HTTPS
     larik pil = [1048576, 15, benar, kosong, kosong, kosong]
     untuk e dalam _pasangan(pilihan) {
         angka i = cari(["maks", "waktu", "catat", "sertifikat", "kunci"], e[0])
-        jika i < 0 maka lempar("peladenBaru(): pilihan '" + e[0] + "' tidak dikenal") akhir
+        jika i < 0 maka lempar("serverBaru(): pilihan '" + e[0] + "' tidak dikenal") akhir
         pil[i] = e[1]
     }
-    jika (pil[3] == kosong) != (pil[4] == kosong) maka lempar("peladenBaru(): HTTPS butuh pilihan sertifikat dan kunci sekaligus") akhir
+    jika (pil[3] == kosong) != (pil[4] == kosong) maka lempar("serverBaru(): HTTPS butuh pilihan sertifikat dan kunci sekaligus") akhir
     // diperiksa sekarang, supaya kesalahan berkas ketahuan sebelum server jalan
     jika pil[3] != kosong maka pil[5] = _tlsServerSiapkan(pil[3], pil[4]) akhir
-    kembali [_tandaObjek(), "peladen", "[Peladen]", [], [], pil, 0]
+    kembali [_tandaObjek(), "server", "[Server]", [], [], pil, 0]
 }
 
-fungsi _peladenCek(p, nama) {
-    jika tipe(p) != "peladen" maka lempar(nama + "() butuh hasil peladenBaru()") akhir
+fungsi _serverCek(p, nama) {
+    jika tipe(p) != "server" maka lempar(nama + "() butuh hasil serverBaru()") akhir
 }
 
-fungsi peladenRute(p, metode, pola, fungsi_) {
+fungsi serverRute(p, metode, pola, fungsi_) {
     // pola: "/barang/:id" cocok dengan "/barang/7". Rute yang didaftarkan duluan menang
-    _peladenCek(p, "peladenRute")
-    jika tidak mulaiDengan(pola, "/") maka lempar("peladenRute(): pola harus diawali /") akhir
+    _serverCek(p, "serverRute")
+    jika tidak mulaiDengan(pola, "/") maka lempar("serverRute(): pola harus diawali /") akhir
     p[3] = tambah(p[3], [_ubahHuruf(metode, 97, 122, 0 - 32), pisah(potong(pola, 1, panjang(pola)), "/"), fungsi_])
     kembali p
 }
 
-fungsi peladenFolder(p, awalan, folder) {
-    // sajikan isi folder di bawah awalan, mis. peladenFolder(p, "/aset", "publik")
-    _peladenCek(p, "peladenFolder")
-    jika tidak mulaiDengan(awalan, "/") maka lempar("peladenFolder(): awalan harus diawali /") akhir
+fungsi serverFolder(p, awalan, folder) {
+    // sajikan isi folder di bawah awalan, mis. serverFolder(p, "/aset", "publik")
+    _serverCek(p, "serverFolder")
+    jika tidak mulaiDengan(awalan, "/") maka lempar("serverFolder(): awalan harus diawali /") akhir
     selama akhiriDengan(awalan, "/") { awalan = potong(awalan, 0, panjang(awalan) - 1) }
     teks asli = _jalurAsli(folder)
-    jika asli == "" maka lempar("peladenFolder(): folder '" + folder + "' tidak ada") akhir
+    jika asli == "" maka lempar("serverFolder(): folder '" + folder + "' tidak ada") akhir
     p[4] = tambah(p[4], [awalan, asli])
     kembali p
 }
@@ -113,7 +113,7 @@ fungsi mintaIP(m) {
 // memori: fungsi rute bisa mengubah apa saja di objek permintaan tanpa bisa menyentuh memori lain
 
 fungsi _mintaIsiData(m, nama) {
-    jika tipe(m) != "permintaan" maka lempar(nama + "() butuh permintaan dari peladen") akhir
+    jika tipe(m) != "permintaan" maka lempar(nama + "() butuh permintaan dari server") akhir
     milik i = m[8]
     jika tipe(i) != "larik" maka lempar(nama + "(): permintaan rusak") akhir
     jika panjang(i) != 2 maka lempar(nama + "(): permintaan rusak") akhir
@@ -251,10 +251,10 @@ fungsi _alasan(status) {
 // menerima permintaan
 
 // status yang dikirim bila penguraian berhenti di tengah
-angka _peladenStatus = 400
+angka _serverStatus = 400
 
 fungsi _mintaBaca(c, pil, ip) {
-    _peladenStatus = 400
+    _serverStatus = 400
     milik b = _sokBaris(c, 8192)
     jika b == "" maka b = _sokBaris(c, 8192) akhir
     jika b == kosong maka kembali kosong akhir
@@ -262,7 +262,7 @@ fungsi _mintaBaca(c, pil, ip) {
     jika panjang(f) != 3 maka lempar("baris permintaan tidak sah") akhir
     jika tidak regexCocok(f[0], "^[A-Z]{1,20}$") maka lempar("metode tidak sah") akhir
     jika f[2] != "HTTP/1.1" dan f[2] != "HTTP/1.0" maka
-        _peladenStatus = 505
+        _serverStatus = 505
         lempar("versi HTTP tidak didukung")
     akhir
     teks tujuan = f[1]
@@ -294,7 +294,7 @@ fungsi _mintaBaca(c, pil, ip) {
             jika _ubahHuruf(te, 65, 90, 32) != "chunked" maka lempar("Transfer-Encoding tidak didukung") akhir
         akhir
         jika n > pil[0] maka
-            _peladenStatus = 413
+            _serverStatus = 413
             lempar("isi terlalu besar")
         akhir
         jika n > 0 atau te != kosong maka
@@ -306,7 +306,7 @@ fungsi _mintaBaca(c, pil, ip) {
         akhir
     } tangkap {
         _wadahBebas(w)
-        jika cariTeks(e, "melebihi batas") >= 0 maka _peladenStatus = 413 akhir
+        jika cariTeks(e, "melebihi batas") >= 0 maka _serverStatus = 413 akhir
         lempar(e)
     }
     kembali [_tandaObjek(), "permintaan", "[" + f[0] + " " + tujuan + "]", f[0], tujuan, [], kueri, kepala, w, ip, bagian]
@@ -329,7 +329,7 @@ fungsi _polaCocok(pola, bagian) {
     kembali param
 }
 
-fungsi _peladenPilih(p, m) {
+fungsi _serverPilih(p, m) {
     teks metode = m[3]
     jika metode == "HEAD" maka metode = "GET" akhir
     larik boleh = []
@@ -421,7 +421,7 @@ fungsi _balasKirim(c, m, b) {
     jika b[6] != kosong maka
         fd = _berkasBuka(b[6])
         jika fd < 0 maka
-            cetak "peladen: berkas '" + b[6] + "' tidak bisa dibuka"
+            cetak "server: berkas '" + b[6] + "' tidak bisa dibuka"
             b = balasTeks("Tidak ditemukan\n", 404)
             ukuran = panjang(b[5])
         selain
@@ -474,7 +474,7 @@ fungsi _sokKirimBerkas(c, fd, ukuran) {
     jika sebab != "" maka lempar(sebab) akhir
 }
 
-fungsi _peladenTutup(c) {
+fungsi _serverTutup(c) {
     // tutup sisi kirim dulu, lalu habiskan sisa kiriman klien sebentar. Kalau langsung ditutup,
     // kernel bisa membuang balasan yang belum sempat dibaca klien
     jika c[1] != kosong maka _tlsTutup(c[1]) akhir
@@ -494,11 +494,11 @@ fungsi _peladenTutup(c) {
     _syscall(3, c[0])
 }
 
-fungsi _peladenJalankan(p, m, s) {
+fungsi _serverJalankan(p, m, s) {
     // [balasan, catatan galat]. s < 0: jalankan rute di sini, selain itu minta proses utama lewat soket s
     jika s < 0 maka
         coba {
-            kembali [_peladenPilih(p, m), ""]
+            kembali [_serverPilih(p, m), ""]
         } tangkap {
             // pesan aslinya hanya untuk catatan server
             kembali [balasTeks("Terjadi galat di server\n", 500), e]
@@ -520,7 +520,7 @@ fungsi _peladenJalankan(p, m, s) {
             kembali h
         akhir
     akhir
-    kembali [balasTeks("Terjadi galat di server\n", 500), "proses utama peladen berhenti"]
+    kembali [balasTeks("Terjadi galat di server\n", 500), "proses utama server berhenti"]
 }
 
 fungsi _bingkaiKirim(fd, b, tambahan, n) {
@@ -575,7 +575,7 @@ tak_aman fungsi _bacaPenuh(angka64 fd, angka64 p, angka64 n) -> angka64 {
     kembali 0
 }
 
-fungsi _peladenUrusAnak(p, s) {
+fungsi _serverUrusAnak(p, s) {
     // proses anak mengirim satu permintaan: jalankan rutenya di sini, kirim balasannya. salah bila anak sudah selesai
     milik d = _bingkaiTerima(s)
     jika d == kosong maka kembali salah akhir
@@ -599,7 +599,7 @@ fungsi _peladenUrusAnak(p, s) {
     _kemasBuang(d)
     jika _wadahAdaNol(w) maka m[8] = ["byte", _wadahByte(w)] selain m[8] = ["teks", _wadahTeks(w)] akhir
     _wadahBebas(w)
-    larik h = _peladenJalankan(p, m, 0 - 1)
+    larik h = _serverJalankan(p, m, 0 - 1)
     milik b = _kemasBaru()
     coba {
         _kemasNilai(b, h)
@@ -613,7 +613,7 @@ fungsi _peladenUrusAnak(p, s) {
     kembali benar
 }
 
-fungsi _peladenLayani(p, fd, ip, s) {
+fungsi _serverLayani(p, fd, ip, s) {
     angka mulai = waktumilisdetik()
     _soketBatas(fd, p[5][1])
     milik tls = kosong
@@ -635,7 +635,7 @@ fungsi _peladenLayani(p, fd, ip, s) {
             m = _mintaBaca(c, p[5], ip)
         } tangkap {
             catatan = e
-            status = _peladenStatus
+            status = _serverStatus
             jika mulaiDengan(e, "waktu habis") maka status = 408 akhir
             jika cariTeks(e, "terlalu panjang") >= 0 maka status = 431 akhir
             jika mulaiDengan(e, "koneksi terputus") maka status = 0 akhir
@@ -644,7 +644,7 @@ fungsi _peladenLayani(p, fd, ip, s) {
             jika status > 0 maka _balasKirim(c, kosong, balasTeks(_alasan(status) + "\n", status)) akhir
         }
         jika m != kosong maka
-            larik hj = _peladenJalankan(p, m, s)
+            larik hj = _serverJalankan(p, m, s)
             milik b = hj[0]
             jika hj[1] != "" maka catatan = hj[1] akhir
             c[5] = waktumilisdetik() + lantai(p[5][1] * 1000)
@@ -653,7 +653,7 @@ fungsi _peladenLayani(p, fd, ip, s) {
     } tangkap {
         catatan = e
     }
-    _peladenTutup(c)
+    _serverTutup(c)
     jika p[5][2] == benar dan (m != kosong atau status > 0) maka
         teks apa = "(tidak sah)"
         jika m != kosong maka apa = m[3] + " " + m[4] akhir
@@ -669,17 +669,17 @@ fungsi _ipTeks(alamat) {
     kembali "" + bitAND(n, 255) + "." + bitAND(bitKanan(n, 8), 255) + "." + bitAND(bitKanan(n, 16), 255) + "." + bitAND(bitKanan(n, 24), 255)
 }
 
-fungsi _peladenBuka(alamat_, port) {
+fungsi _serverBuka(alamat_, port) {
     angka ip = _ipv4Literal(alamat_)
     larik ip6 = _ipv6Literal(alamat_)
-    jika ip < 0 dan panjang(ip6) != 16 maka lempar("peladenJalan(): alamat harus IPv4 atau IPv6, mis. 127.0.0.1, 0.0.0.0, ::1, atau ::") akhir
-    jika tipe(port) != "angka" maka lempar("peladenJalan(): port harus angka") akhir
-    jika port < 0 atau port > 65535 maka lempar("peladenJalan(): port harus 0 sampai 65535") akhir
+    jika ip < 0 dan panjang(ip6) != 16 maka lempar("serverJalan(): alamat harus IPv4 atau IPv6, mis. 127.0.0.1, 0.0.0.0, ::1, atau ::") akhir
+    jika tipe(port) != "angka" maka lempar("serverJalan(): port harus angka") akhir
+    jika port < 0 atau port > 65535 maka lempar("serverJalan(): port harus 0 sampai 65535") akhir
     // 524289 = SOCK_STREAM | SOCK_CLOEXEC
     angka keluarga = 2
     jika ip < 0 maka keluarga = 10 akhir
     angka fd = _syscall(41, keluarga, 524289, 0)
-    jika fd < 0 maka lempar("peladenJalan(): gagal membuat soket") akhir
+    jika fd < 0 maka lempar("serverJalan(): gagal membuat soket") akhir
     angka hasil = 0
     mentah {
         penunjuk<angka32> satu = alokasi(8)
@@ -702,12 +702,12 @@ fungsi _peladenBuka(alamat_, port) {
     kembali fd
 }
 
-fungsi peladenJalan(p, port, alamat_) {
-    // melayani sampai peladenBerhenti() atau Ctrl+C. Bawaannya hanya bisa dibuka dari komputer ini;
+fungsi serverJalan(p, port, alamat_) {
+    // melayani sampai serverBerhenti() atau Ctrl+C. Bawaannya hanya bisa dibuka dari komputer ini;
     // pakai "0.0.0.0" supaya bisa dibuka dari jaringan
-    _peladenCek(p, "peladenJalan")
+    _serverCek(p, "serverJalan")
     jika alamat_ == kosong maka alamat_ = "127.0.0.1" akhir
-    angka fd = _peladenBuka(alamat_, port)
+    angka fd = _serverBuka(alamat_, port)
     // O_NONBLOCK: accept tidak menunggu bila koneksinya sudah batal
     _syscall(72, fd, 4, 2048)
     p[6] = 1
@@ -715,21 +715,21 @@ fungsi peladenJalan(p, port, alamat_) {
     jika p[5][5] != kosong maka skema = "https" akhir
     teks tampil = alamat_
     jika cariTeks(alamat_, ":") >= 0 maka tampil = "[" + alamat_ + "]" akhir
-    jika p[5][2] == benar maka cetak "Peladen jalan di " + skema + "://" + tampil + ":" + port akhir
+    jika p[5][2] == benar maka cetak "Server jalan di " + skema + "://" + tampil + ":" + port akhir
     larik anak = []
     selama p[6] == 1 atau panjang(anak) > 0 {
         angka terima_ = 0
         jika p[6] == 1 dan panjang(anak) < 256 maka terima_ = 1 akhir
-        larik siap = _peladenTunggu(fd, anak, terima_)
+        larik siap = _serverTunggu(fd, anak, terima_)
         // permintaan dari proses anak dulu, baru koneksi baru
         larik sisa = []
         angka i = 0
         selama i < panjang(anak) {
             angka tetap = 1
             jika siap[i + 1] != 0 maka
-                jika tidak _peladenUrusAnak(p, anak[i][1]) maka
+                jika tidak _serverUrusAnak(p, anak[i][1]) maka
                     _syscall(3, anak[i][1])
-                    _peladenTungguAnak(anak[i][0])
+                    _serverTungguAnak(anak[i][0])
                     tetap = 0
                 akhir
             akhir
@@ -737,13 +737,13 @@ fungsi peladenJalan(p, port, alamat_) {
             i += 1
         }
         anak = sisa
-        jika siap[0] != 0 dan p[6] == 1 maka anak = _peladenTerima(p, fd, anak) akhir
+        jika siap[0] != 0 dan p[6] == 1 maka anak = _serverTerima(p, fd, anak) akhir
     }
     _syscall(3, fd)
     kembali benar
 }
 
-fungsi _peladenTunggu(fd, anak, terima_) {
+fungsi _serverTunggu(fd, anak, terima_) {
     // [koneksi baru siap?, tiap anak siap?]
     larik h = [0]
     untuk a dalam anak { h = tambah(h, 0) }
@@ -777,7 +777,7 @@ fungsi _peladenTunggu(fd, anak, terima_) {
     kembali h
 }
 
-fungsi _peladenTungguAnak(pid) {
+fungsi _serverTungguAnak(pid) {
     mentah {
         angka64 p = pid
         angka64 r = syscall(61, p, 0, 0, 0)
@@ -785,7 +785,7 @@ fungsi _peladenTungguAnak(pid) {
     }
 }
 
-fungsi _peladenTerima(p, fd, anak) {
+fungsi _serverTerima(p, fd, anak) {
     // terima semua koneksi yang sedang menunggu; tiap koneksi dilayani satu proses anak
     selama panjang(anak) < 256 {
         angka k = 0
@@ -827,7 +827,7 @@ fungsi _peladenTerima(p, fd, anak) {
             _syscall(3, k)
             lewati
         akhir
-        larik h = _peladenPisah()
+        larik h = _serverPisah()
         jika h[0] < 0 maka
             // tidak bisa membuat proses: tutup. Melayani di sini membuat satu klien lambat menghentikan semuanya
             _syscall(3, k)
@@ -835,7 +835,7 @@ fungsi _peladenTerima(p, fd, anak) {
             jika h[0] == 0 maka
                 _syscall(3, fd)
                 untuk lain dalam anak { _syscall(3, lain[1]) }
-                _peladenLayani(p, k, ipt, h[1])
+                _serverLayani(p, k, ipt, h[1])
                 _sistemKeluar(0)
             akhir
             _syscall(3, k)
@@ -845,7 +845,7 @@ fungsi _peladenTerima(p, fd, anak) {
     kembali anak
 }
 
-fungsi _peladenPisah() {
+fungsi _serverPisah() {
     // [pid, ujung soket milik proses ini]; pid 0 di proses anak, -1 bila gagal
     mentah {
         penunjuk<angka32> sv = alokasi(8)
@@ -872,7 +872,7 @@ fungsi _peladenPisah() {
     }
 }
 
-fungsi peladenBerhenti(p) {
+fungsi serverBerhenti(p) {
     // panggil dari dalam rute; server selesai setelah membalas permintaan itu
     p[6] = 0
     kembali benar

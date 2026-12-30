@@ -1289,7 +1289,7 @@ fungsi _tlsLepas(fd) {
     kembali 0
 }
 
-// TLS 1.3 (server), dipakai peladen. Hanya TLS_AES_128_GCM_SHA256, x25519, dan kunci ECDSA P-256.
+// TLS 1.3 sisi server, dipakai modul server. Hanya TLS_AES_128_GCM_SHA256, x25519, dan kunci ECDSA P-256.
 
 fungsi _tlsBacaClientHello(ch) {
     // [id sesi, kunci x25519 atau [], kunci P-256 atau [], kenal x25519, kenal P-256]; galat bila tidak bisa dilayani

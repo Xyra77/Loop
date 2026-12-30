@@ -15,7 +15,7 @@ Self-hosted compiler, native executables, no runtime.
 
 # About Loop
 
-Loop is a programming language with Indonesian keywords. Its compiler, `loopc`, is written in Loop itself and turns `.lp` files directly into native x86-64 Linux programs. It is built for system automation, command line tools, networking and cryptography, backend services, and machine learning, and it is designed to grow into the quantum computing era.
+Loop is a programming language with Indonesian keywords. Its compiler, `loopc`, is written in Loop itself and turns `.lp` files directly into native Linux programs for x86-64 and ARM64. It is built for system automation, command line tools, networking and cryptography, backend services, and machine learning, and it is designed to grow into the quantum computing era.
 
 ---
 
@@ -25,11 +25,11 @@ Loop is built for a future where quantum computers are part of everyday computin
 
 | Stage | Goal |
 |---|---|
-| Today | The foundation: a self-hosted compiler with its own assembler, native speed, memory safety, a kernel enforced sandbox, and verified TLS 1.3 |
-| Next | Post-quantum cryptography: ML-KEM key exchange and ML-DSA signatures (the NIST standards) in the TLS stack and the `sandi` module, replacing the elliptic curves that quantum computers will be able to break. The groundwork is already running in [Xueue](https://github.com/Xyra77/Xueue), Xyra's experimental post-quantum cryptography with hybrid X25519 + ML-KEM-768 and hash-based signatures |
+| Today | The foundation: a self-hosted compiler with its own assembler, native speed, memory safety, a kernel enforced sandbox, verified TLS 1.3, and ML-KEM-768 post-quantum key exchange (FIPS 203) with SHA-3 in the `sandi` module |
+| Next | Post-quantum TLS: hybrid X25519 + ML-KEM-768 key exchange in the TLS stack and ML-DSA signatures (FIPS 204) in `sandi`, replacing the elliptic curves that quantum computers will be able to break. The groundwork is already running in [Xueue](https://github.com/Xyra77/Xueue), Xyra's experimental post-quantum cryptography with hybrid X25519 + ML-KEM-768 and hash-based signatures |
 | Next | Large scale machine learning, training and running big models natively in Loop |
 | Later | Quantum circuit simulation in the standard library, for writing and testing quantum algorithms on ordinary machines |
-| Future | Compiling Loop programs for quantum hardware alongside x86-64, so classical and quantum code live in one language |
+| Future | Compiling Loop programs for quantum hardware alongside x86-64 and ARM64, so classical and quantum code live in one language |
 
 What already exists serves each division of Xyra Company:
 
@@ -39,7 +39,7 @@ What already exists serves each division of Xyra Company:
 | Blue Team (infrastructure hardening) | Small static monitoring and response tools with no runtime to install, verified TLS, and a kernel enforced sandbox for running untrusted programs |
 | Red Team (offensive operations) | Low level access through `mentah`, `asm`, system calls, and C libraries, plus TCP, TLS, and HTTP for building realistic attack simulations |
 | Counter-Measure Team (active defense) | Fast native programs, parallel tasks without data races, and a built in HTTP and HTTPS server for defensive services |
-| Synthetix Intel Team (AI and OSINT) | HTTP, JSON, CSV, and a database for collecting and processing data, and machine learning in the language, heading toward large models |
+| Synthetix Intel Team (AI and OSINT) | HTTP, JSON, CSV, and a database for collecting data, deep learning with tensors and autograd heading toward large models, and computer vision for images, video, and faces |
 
 ---
 
@@ -51,21 +51,24 @@ What already exists serves each division of Xyra Company:
 | Self-hosted, no toolchain | `loopc` is written in Loop, has its own assembler, and writes the executable itself. A small program compiles and starts in about 5 ms, with no C compiler involved. |
 | Rust-class speed on numeric code | Functions that only compute are compiled twice, and the fast version keeps numbers in registers. On the project's benchmarks Loop and Rust (`opt-level=3`) come out about even, with executables around seven times smaller. |
 | Mistakes found before running | Every function has a contract: what must hold when it is called and what it promises to return. Out of range indexes and broken conditions are rejected at compile time instead of when someone uses the program. |
+| ARM64 from the same compiler | `loopc --arm64` writes executables for Raspberry Pi, ARM servers, and Android through Termux, from any machine and without a cross toolchain. `loopc` itself runs there too. ARM64 is new: every test passes in an emulator, but it has not been tried on real hardware yet. |
 | Instant feedback | `loopc` keeps checking while you edit. After changing one line, the report arrives in a median of 2 to 3 ms on the compiler's own 23,000 lines, and under 2 ms on a generated 3.6 million line project. |
 | Concurrency without data races | `tugas` runs functions in parallel and channels carry messages between them. Tasks share no variables, and the compiler rejects a task that writes a global. |
 | Memory safe by default | Bounds checked arrays, typed values, and readable errors instead of crashes. Raw memory, system calls, assembly, and C libraries are available only inside explicit `mentah` and `tak_aman` blocks. |
 | Packages with permissions | `loopc paket` installs libraries from GitHub, Codeberg, or Gitea, pinned by SHA-256. A package cannot run commands, touch files, use the network, or read the environment until you allow it, and the compiler traces every call down to the system calls to enforce this. |
 | Sandbox built in | `loopc --kotak` runs a program under a kernel enforced seccomp filter, so it cannot start other programs, open connections, or write files. |
-| Secure networking out of the box | TLS 1.3 with mandatory certificate verification and revocation checks, AES-GCM on AES-NI, and constant time ECDSA and P-256. |
-| Machine learning in the language | Regression, nearest neighbours, k-means, and neural networks ship in the `ml` module, with vectors and matrices in `matematika`. Heavy math can drop to SIMD assembly inside `mentah`, and the work is heading toward training and running large models natively. |
-| Complete standard library | JSON, CSV, HTTP client and server, database, templates, archives, CLI, terminal UI, statistics, and testing all ship with the language. |
+| Secure networking out of the box | TLS 1.3 with mandatory certificate verification and revocation checks, AES-GCM on hardware AES, and constant time ECDSA and P-256. |
+| Post-quantum ready | ML-KEM-768, the NIST standard for key exchange that stays secure against quantum computers, is built into the `sandi` module. It matches Go's standard library byte for byte and avoids the division timing leak (KyberSlash) that hit many Kyber implementations. |
+| Deep learning in the language | The `tensor` module has automatic differentiation, convolution, pooling, layer normalization, embeddings, causal softmax for attention, and the Adam and SGD optimizers, all checked against numerical gradients and numpy. `ml` builds trainable MLP and CNN models from a list of layers and saves them to a file. The work is heading toward training and running large models natively. |
+| Computer vision built in | Webcam capture straight from V4L2 (YUYV or MJPEG, chosen automatically to fit the hardware), its own baseline JPEG decoder, image processing, video files, motion detection, Viola-Jones face and object detection that reads OpenCV's cascade files, LBPH face recognition, and sliding window detection with your own CNN. Results match OpenCV to within one pixel. |
+| Complete standard library | JSON, CSV, HTTP client and server, database, templates, archives, CLI, terminal UI, statistics, deep learning, computer vision, and testing all ship with the language. |
 | Indonesian syntax | `jika`, `selama`, `fungsi`, `kembali`: code reads naturally for Indonesian speakers while staying close to familiar languages. |
 
 ---
 
 # Getting Started
 
-You need `nasm` and `ld` (binutils) on x86-64 Linux to build `loopc` once.
+The same steps work on x86-64 and ARM64 Linux, and in Termux on Android. On x86-64 you need `nasm` and `ld` (binutils) to build `loopc` once; on ARM64 only `make`, because the repository carries `seed/loopc-arm64`, which `make check` rebuilds from source and compares byte for byte.
 
 ```bash
 git clone https://github.com/Xyra77/Loop
@@ -79,6 +82,7 @@ sudo make install    # optional: /usr/local/bin/loopc
 |---|---|
 | `loopc program.lp` | compile and run; on a mistake, wait for the fix and run again |
 | `loopc program.lp -o program` | write an executable |
+| `loopc --arm64 program.lp -o program` | write an ARM64 executable, from any machine |
 | `loopc --cek program.lp` | check without building |
 | `loopc --kontrak program.lp` | show every function's contract |
 | `loopc --kotak program.lp` | run inside the sandbox |
@@ -95,9 +99,11 @@ Import a module with `pakai nama`. Only the functions you use end up in the exec
 | built in | text, arrays, dictionaries, files, time, environment, bitwise operations |
 | `json`, `csv` | data formats with precise error locations |
 | `struktur` | hash map, set, stack, queue, priority queue, custom sorting |
-| `matematika`, `ml`, `acak` | statistics, matrices, regression, k-means, neural networks, repeatable randomness |
-| `http`, `peladen`, `net` | HTTP and HTTPS client and server, TCP over IPv4 and IPv6, TLS 1.3 |
-| `sandi`, `crypto` | SHA-2, HMAC, password hashing, secure random, authenticated AES |
+| `matematika`, `acak` | statistics, matrices, repeatable randomness |
+| `tensor`, `ml` | tensors with autograd, deep learning layers and optimizers, trainable MLP and CNN models, regression, k-means |
+| `gambar`, `kamera`, `visi` | image and video processing, webcam capture, face and object detection, face recognition |
+| `http`, `server`, `net` | HTTP and HTTPS client and server, TCP over IPv4 and IPv6, TLS 1.3 |
+| `sandi`, `crypto` | SHA-2, SHA-3, HMAC, password hashing, secure random, ML-KEM-768 post-quantum key exchange, authenticated AES |
 | `basisdata` | single file database with indexes and transactions |
 | `templat`, `arsip`, `berkas` | HTML templates with escaping, safe .tar.gz handling, files and folders |
 | `cli`, `terminal`, `io` | command line options, colors, menus, progress bars, tables |
