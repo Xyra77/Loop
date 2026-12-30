@@ -6,12 +6,13 @@
 //   milik g = kameraJepret(kam, 3)          // 3 = RGB, 1 = abu-abu
 //   gambarSimpan(g, "foto.ppm")
 //   kameraRekam(kam, "klip.y4m", 5)         // video 5 detik
+//   kameraUtamakan(kam, "fps")              // fps tetap tinggi walau ruangan gelap
 //   kameraTutup(kam)
 // Kamera meminta fps setinggi mungkin (bawaan 240; driver menurunkannya ke yang didukung) dan menyesuaikan
 // jumlah bufer dengan fps itu, 2 sampai 8. kameraJepret() selalu mengambil frame paling baru.
 pakai gambar
 
-// kamera yang terbuka: [fd, lebar, tinggi, byte per baris, alamat bufer x4, panjang bufer x4, generasi]
+// kamera yang terbuka: [fd, lebar, tinggi, byte per baris, bufer, generasi, fps, format, pengaturan cahaya asal atau -1]
 larik _kmDaftar = []
 angka _kmGen = 0
 angka _kmPanjang = 0
@@ -245,7 +246,7 @@ fungsi kameraBuka(jalur, lebar, tinggi, fps) {
         _kmWajib(fd, 1074026002, jenis[1], "VIDIOC_STREAMON")
         tensorBebas(jenis[0])
         _kmGen += 1
-        _kmDaftar = _dorong(_kmDaftar, [fd, l, t, bpl, bufer, _kmGen, fpsNyata, format])
+        _kmDaftar = _dorong(_kmDaftar, [fd, l, t, bpl, bufer, _kmGen, fpsNyata, format, -1])
         milik kam = [_tandaObjek(), "kamera", "[Kamera " + jalur + " " + l + "x" + t + "]", panjang(_kmDaftar) - 1, _kmGen]
         // buang beberapa frame awal supaya eksposur otomatis stabil
         ulang 5 { tensorBebas(kameraJepret(kam, 1)) }
@@ -318,7 +319,7 @@ fungsi kameraUkuran(kam) {
 }
 
 fungsi kameraFps(kam) {
-    // fps yang benar-benar dipakai kamera (driver bisa menurunkan permintaan)
+    // fps yang disetujui driver; di ruangan gelap kamera bisa mengirim lebih sedikit, lihat kameraUtamakan()
     kembali _kmData(kam, "kameraFps()")[6]
 }
 
@@ -422,6 +423,31 @@ fungsi _kmYuyvKeGambar(alamat_, bpl, g) {
     }
 }
 
+fungsi _kmKontrol(fd, kode, nilai) {
+    // baca (VIDIOC_G_CTRL) atau setel (VIDIOC_S_CTRL) "fps boleh turun saat gelap": nilainya, atau galat negatif
+    larik c = _kmBufer(8)
+    _kmTulis32(c[1], 0, 10094851)
+    _kmTulis32(c[1], 4, nilai)
+    angka r = _kmIoctl(fd, kode, c[1])
+    jika r >= 0 maka r = _kmBaca32(c[1], 4) akhir
+    tensorBebas(c[0])
+    kembali r
+}
+
+fungsi kameraUtamakan(kam, apa) {
+    // "fps": fps tetap, gambar lebih gelap; "terang": fps boleh turun. Benar bila kamera mendukung
+    jika apa != "fps" dan apa != "terang" maka lempar("kameraUtamakan(): isi \"fps\" atau \"terang\"") akhir
+    larik d = _kmData(kam, "kameraUtamakan()")
+    angka asal = _kmKontrol(d[0], 3221771803, 0)
+    jika asal < 0 maka kembali salah akhir
+    angka mau = 0
+    jika apa == "terang" maka mau = 1 akhir
+    jika _kmKontrol(d[0], 3221771804, mau) < 0 maka kembali salah akhir
+    // kamera mengingat pengaturan ini sesudah program selesai, jadi nilai asalnya dikembalikan oleh kameraTutup()
+    jika d[8] < 0 maka _kmDaftar[kam[3]][8] = asal akhir
+    kembali benar
+}
+
 fungsi kameraRekam(kam, jalur, detik, fps) {
     // rekam video .y4m selama sekian detik (ubah ke mp4 dengan: ffmpeg -i klip.y4m klip.mp4)
     larik d = _kmData(kam, "kameraRekam()")
@@ -454,6 +480,7 @@ fungsi kameraRekam(kam, jalur, detik, fps) {
 fungsi kameraTutup(kam) {
     // hentikan streaming, lepaskan bufer, dan tutup perangkat
     larik d = _kmData(kam, "kameraTutup()")
+    jika d[8] >= 0 maka _kmKontrol(d[0], 3221771804, d[8]) akhir
     larik jenis = _kmBufer(4)
     _kmTulis32(jenis[1], 0, 1)
     _kmIoctl(d[0], 1074026003, jenis[1])
