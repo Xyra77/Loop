@@ -48,7 +48,7 @@ What already exists serves each division of Xyra Company:
 | Strength | What it means |
 |---|---|
 | Tiny native executables | One static file that carries only the code it uses: about 500 bytes for a hello world, usually 15 to 130 KB for a real program. No runtime, no libc, no virtual machine. |
-| Self-hosted, no toolchain | `loopc` is written in Loop, has its own assembler, and writes the executable itself. A small program compiles and starts in about 5 ms, with no C compiler involved. |
+| Self-hosted, no toolchain | `loopc` is written in Loop, has its own assembler that covers SSE through AVX2 and the privileged instructions a kernel needs, and writes the executable itself. A small program compiles and starts in about 5 ms, with no C compiler involved. |
 | Rust-class speed on numeric code | Functions that only compute are compiled twice, and the fast version keeps numbers in registers. On the project's benchmarks Loop and Rust (`opt-level=3`) come out about even, with executables around seven times smaller. |
 | Mistakes found before running | Every function has a contract: what must hold when it is called and what it promises to return. Out of range indexes and broken conditions are rejected at compile time instead of when someone uses the program. |
 | ARM64 from the same compiler | `loopc --arm64` writes executables for Raspberry Pi, ARM servers, and Android through Termux, from any machine and without a cross toolchain. `loopc` itself runs there too. ARM64 is new: every test passes in an emulator, but it has not been tried on real hardware yet. |
@@ -68,7 +68,7 @@ What already exists serves each division of Xyra Company:
 
 # Getting Started
 
-The same steps work on x86-64 and ARM64 Linux, and in Termux on Android. On x86-64 you need `nasm` and `ld` (binutils) to build `loopc` once; on ARM64 only `make`, because the repository carries `seed/loopc-arm64`, which `make check` rebuilds from source and compares byte for byte.
+The same steps work on x86-64 and ARM64 Linux, and in Termux on Android, and need nothing but `make`: no assembler, linker, or C compiler. `loopc` is written in Loop, so the repository carries it prebuilt for both machines, and `make check` rebuilds both from source and compares them byte for byte. Only programs that call C libraries need `ld` (binutils).
 
 ```bash
 git clone https://github.com/Xyra77/Loop

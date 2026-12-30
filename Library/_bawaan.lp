@@ -2293,8 +2293,7 @@ fungsi bacaFile(path) {
         loopc = "loopc"
     akhir
     // dikutip utuh: tanda ' di nama berkas tidak boleh bisa menjalankan perintah lain
-    teks k = "d=$(mktemp -d) || exit 1; '" + ganti(loopc, "'", "'\\''") + "' '" + ganti(path, "'", "'\\''") + "' -o $d/a.nasm >$d/log 2>&1; "
-    k = k + "nasm -O1 -f elf64 $d/a.nasm -o $d/a.o 2>/dev/null && ld $d/a.o -o $d/a && $d/a || cat $d/log; rm -rf $d"
+    teks k = "d=$(mktemp -d) || exit 1; '" + ganti(loopc, "'", "'\\''") + "' '" + ganti(path, "'", "'\\''") + "' -o $d/a >$d/log 2>&1 && $d/a || cat $d/log; rm -rf $d"
     eksekusi(k)
     kembali kosong
 }

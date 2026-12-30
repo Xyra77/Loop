@@ -1,4 +1,4 @@
-// Compiler Loop, ditulis dengan Loop: program.lp -> biner ELF x86-64 Linux, tanpa gcc, nasm, atau ld.
+// Compiler Loop, ditulis dengan Loop: program.lp -> biner Linux x86-64 atau ARM64, tanpa gcc, nasm, atau ld.
 //
 // Urutan isinya sama dengan urutan kerjanya:
 //   tokenisasi dan parser      teks program menjadi pohon
@@ -21505,16 +21505,16 @@ _urutBulat:
 
 // perakit: teks assembly buatan compiler -> biner ELF, tanpa nasm dan ld
 //
-// Yang dimengerti hanya instruksi yang dipakai compiler ditambah yang lazim di asm { }. Begitu ada
-// baris yang tidak dikenal, rk_rakit() mengembalikan 0 dan compiler memakai nasm. Hasilnya sengaja
-// dibuat sama persis dengan nasm -Ox, jadi keduanya bisa diadu byte per byte (tes/alat/perakit.sh).
+// Penulisannya mengikuti NASM. Baris yang tidak dikenal membuat rk_rakit() mengembalikan 0 dan ditolak
+// dengan pesan; instruksi yang belum ada bisa ditulis dengan db. Hasilnya sengaja dibuat sama persis
+// dengan nasm -Ox, jadi keduanya bisa diadu byte per byte (tes/alat/perakit.py).
 //
 // Satu kali jalan: kode ditulis ke penyangga, lompatan dan align hanya dicatat. Setelah semua label
 // diketahui, lompatan dibuat sependek mungkin, lalu kode disalin ke tempat akhirnya.
 //
 // Tabel nama (64 byte per isi): 0 hash, 1 alamat nama, 2 panjang, 3 lingkup, 4 jenis, 5 nilai, 6 urutan
 // jenis: 0 belum ada, 1 label kode, 2 label data, 3 label bss, 4 tetapan, 5 register, 6 instruksi,
-//        7 makro, 8 ukuran operan
+//        7 makro, 8 ukuran operan, 9 nama extern
 angka64 RK_tab = 0
 angka64 RK_topeng = 0
 angka64 RK_isi = 0
@@ -21529,13 +21529,24 @@ angka64 RK_kode0 = 0
 angka64 RK_data = 0
 angka64 RK_data0 = 0
 angka64 RK_bss = 0
-angka64 RK_tambal = 0        // 0 posisi, 1 isi tabel, 2 tambahan, 3 jenis (1 rel32, 2 abs64, 3 abs32)
+angka64 RK_tambal = 0        // 0 posisi, 1 isi tabel, 2 tambahan, 3 jenis (1 rel32, 2 abs64, 3 abs32, 4 abs64 di data, 9 lewat GOT)
 angka64 RK_tambal0 = 0
 angka64 RK_lompat = 0        // 0 posisi, 1 isi tabel, 2 kondisi (16 jmp, 32 align), 3 panjang
 angka64 RK_lompat0 = 0
 angka64 RK_op = 0            // operan, 8 angka masing-masing
 angka64 RK_nilai = 0         // hasil rk_hitungan
 angka64 RK_simbol = 0
+angka64 RK_penuh = 0         // 1: tabel nama penuh
+angka64 RK_kali = 1          // tabel nama diperbesar sekian kali
+angka64 RK_nisbi = 0         // 1 sesudah "default rel": [nama] berarti [rel nama]
+// berkas objek untuk program yang memanggil C: 1 bila hasilnya .o, bukan program jadi
+angka64 RK_objek = 0
+angka64 RK_luar = 0          // banyaknya nama extern
+angka64 RK_got = 0           // 1: operan yang sedang dibaca memakai "wrt ..got"
+angka64 RK_rela_kode = 0     // ujung catatan relokasi kode dan data, 24 byte per isi
+angka64 RK_rela_data = 0
+angka64 RK_di_kode = 0       // 1: db, dw, dd, dq sedang menulis ke bagian kode
+angka64 RK_segmen = 0        // awalan segmen (fs:, gs:, ...) operan memori yang sedang dibaca
 teks RK_baris_gagal = ""    // baris atau nama yang tidak dikenal
 
 tak_aman fungsi rk_cari(angka64 p, angka64 n, angka64 h, angka64 lingkup) -> angka64 {
@@ -21550,7 +21561,10 @@ tak_aman fungsi rk_cari(angka64 p, angka64 n, angka64 h, angka64 lingkup) -> ang
         jika e_[0] == 0 maka
             jika RK_lihat == 1 maka kembali 0 akhir
             // tabel hampir penuh: kembalikan isi cadangan yang tidak cocok dengan apa pun, jadi gagal rapi
-            jika RK_isi * 8 > RK_topeng * 7 maka kembali RK_tab + (RK_topeng + 1) * 64 akhir
+            jika RK_isi * 8 > RK_topeng * 7 maka
+                RK_penuh = 1
+                kembali RK_tab + (RK_topeng + 1) * 64
+            akhir
             e_[0] = h
             e_[1] = p
             e_[2] = n
@@ -21647,6 +21661,10 @@ fungsi rk_kamus() {
         rk_daftar_semua("xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 xmm8 xmm9 xmm10 xmm11 xmm12 xmm13 xmm14 xmm15", 5, 0x11000, 1)
         rk_daftar_semua("ymm0 ymm1 ymm2 ymm3 ymm4 ymm5 ymm6 ymm7 ymm8 ymm9 ymm10 ymm11 ymm12 ymm13 ymm14 ymm15", 5, 0x42000, 1)
         rk_daftar_semua("st0 st1 st2 st3 st4 st5 st6 st7", 5, 0x20A00, 1)
+        // register kendali, debug, dan segmen
+        rk_daftar_semua("cr0 - cr2 cr3 cr4 - - - cr8", 5, 0x50800, 1)
+        rk_daftar_semua("dr0 dr1 dr2 dr3 - - dr6 dr7", 5, 0x60800, 1)
+        rk_daftar_semua("es cs ss ds fs gs", 5, 0x70200, 1)
         rk_daftar_semua("byte word", 8, 1, 1)
         rk_daftar_semua("dword qword", 8, 4, 4)
         rk_daftar_semua("tword oword", 8, 10, 6)
@@ -21713,6 +21731,7 @@ fungsi rk_kamus() {
         rk_daftar("cvtsi2sd", 6, 29 * k + 0xF201002A)
         rk_daftar_semua("cvttsd2si cvtsd2si", 6, 30 * k + 0xF201002C, 1)
         rk_daftar("pmovmskb", 6, 31 * k)
+        rk_kamus_tambahan(k)
         // tanpa operan: byte kodenya apa adanya, yang pertama di bawah
         rk_daftar("ret", 6, 32 * k + 0xC3)
         rk_daftar("leave", 6, 32 * k + 0xC9)
@@ -21798,7 +21817,8 @@ fungsi rk_kamus() {
         rk_daftar_semua("ldmxcsr stmxcsr", 6, 43 * k + 2, 1)
         rk_daftar("section", 6, 50 * k)
         rk_daftar("global", 6, 51 * k)
-        rk_daftar("alignmode", 6, 51 * k)
+        rk_daftar_semua("alignmode bits", 6, 51 * k, 0)
+        rk_daftar_semua("default extern", 6, 51 * k + 1, 1)
         rk_daftar_semua("db dw", 6, 52 * k + 1, 1)
         rk_daftar_semua("dd dq", 6, 52 * k + 4, 4)
         rk_daftar("align", 6, 53 * k)
@@ -21808,6 +21828,217 @@ fungsi rk_kamus() {
         // hanya untuk ARM64: urutan memori di asm { }, dan instruksi ARM64 apa adanya
         rk_daftar_semua("urut a64", 6, 56 * k, k)
     }
+}
+
+tak_aman fungsi rk_kamus_tambahan(angka64 k) {
+    // yang tidak dipakai compiler sendiri. Bit 19 (0x80000) di kelas 20 sampai 48: hanya untuk x86-64
+    rk_daftar_semua("punpcklbw punpcklwd punpckldq packsswb pcmpgtb pcmpgtw pcmpgtd packuswb punpckhbw punpckhwd punpckhdq packssdw", 6, 22 * k + 0x66090060, 1)
+    rk_daftar_semua("psrlw - - - pmullw - - psubusb psubusw pminub - paddusb paddusw pmaxub pandn", 6, 22 * k + 0x660900D1, 1)
+    rk_daftar_semua("pavgb psraw psrad pavgw pmulhuw pmulhw - - psubsb psubsw pminsw - paddsb paddsw pmaxsw", 6, 22 * k + 0x660900E0, 1)
+    rk_daftar_semua("pmuludq pmaddwd psadbw - psubb psubw psubd psubq", 6, 22 * k + 0x660900F4, 1)
+    rk_daftar_semua("phaddw phaddd phaddsw pmaddubsw phsubw phsubd phsubsw psignb psignw psignd pmulhrsw", 6, 22 * k + 0x660B0001, 1)
+    rk_daftar_semua("ptest - - - - pabsb pabsw pabsd", 6, 22 * k + 0x660B0017, 1)
+    rk_daftar_semua("pmuldq pcmpeqq - packusdw", 6, 22 * k + 0x660B0028, 1)
+    rk_daftar_semua("pcmpgtq pminsb pminsd pminuw pminud pmaxsb pmaxsd pmaxuw pmaxud pmulld phminposuw", 6, 22 * k + 0x660B0037, 1)
+    rk_daftar_semua("sha1nexte sha1msg1 sha1msg2 - sha256msg1 sha256msg2", 6, 22 * k + 0x0B00C8, 1)
+    rk_daftar_semua("sqrtps rsqrtps rcpps andps andnps orps xorps addps mulps - cvtdq2ps subps minps divps maxps", 6, 22 * k + 0x090051, 1)
+    rk_daftar_semua("unpcklps unpckhps", 6, 22 * k + 0x090014, 1)
+    rk_daftar("sqrtpd", 6, 22 * k + 0x66090051)
+    rk_daftar_semua("cvtpd2ps cvtps2dq", 6, 22 * k + 0x6609005A, 1)
+    rk_daftar("cvttps2dq", 6, 22 * k + 0xF309005B)
+    rk_daftar("cvttpd2dq", 6, 22 * k + 0x660900E6)
+    rk_daftar("cvtpd2dq", 6, 22 * k + 0xF20900E6)
+    rk_daftar_semua("haddpd hsubpd", 6, 22 * k + 0x6609007C, 1)
+    rk_daftar_semua("haddps hsubps", 6, 22 * k + 0xF209007C, 1)
+    rk_daftar("addsubpd", 6, 22 * k + 0x660900D0)
+    rk_daftar("addsubps", 6, 22 * k + 0xF20900D0)
+    rk_daftar("movshdup", 6, 22 * k + 0xF3090016)
+    rk_daftar("movsldup", 6, 22 * k + 0xF3090012)
+    rk_daftar_semua("rsqrtss rcpss", 6, 21 * k + 0xF3090052, 1)
+    rk_daftar_semua("ucomiss comiss", 6, 21 * k + 0x09002E, 1)
+    rk_daftar("pshuflw", 6, 47 * k + 0xF2090070)
+    rk_daftar("pshufhw", 6, 47 * k + 0xF3090070)
+    rk_daftar("shufps", 6, 47 * k + 0x0900C6)
+    rk_daftar("shufpd", 6, 47 * k + 0x660900C6)
+    rk_daftar("cmpps", 6, 47 * k + 0x0900C2)
+    rk_daftar("cmppd", 6, 47 * k + 0x660900C2)
+    rk_daftar_semua("roundps roundpd - - blendps blendpd pblendw", 6, 47 * k + 0x660D0008, 1)
+    rk_daftar_semua("dpps dppd mpsadbw", 6, 47 * k + 0x660D0040, 1)
+    rk_daftar_semua("pcmpestrm pcmpestri pcmpistrm pcmpistri", 6, 47 * k + 0x660D0060, 1)
+    rk_daftar("sha1rnds4", 6, 47 * k + 0x0D00CC)
+    rk_daftar_semua("psrlw psraw psllw", 6, 48 * k + 0x66290071, 0x200000)
+    rk_daftar("psrad", 6, 48 * k + 0x66490072)
+    // tanpa operan
+    rk_daftar_semua("int3 - - iret", 6, 32 * k + 0xCC, 1)
+    rk_daftar_semua("hlt cmc", 6, 32 * k + 0xF4, 1)
+    rk_daftar_semua("cli sti", 6, 32 * k + 0xFA, 1)
+    rk_daftar_semua("fwait pushfq popfq sahf lahf", 6, 32 * k + 0x9B, 1)
+    rk_daftar_semua("pushf popf", 6, 32 * k + 0x9C, 1)
+    rk_daftar_semua("cbw cwd", 6, 32 * k + 0x9866, 256)
+    rk_daftar_semua("iretd retf", 6, 32 * k + 0xCF, 0 - 4)
+    rk_daftar("iretq", 6, 32 * k + 0xCF48)
+    rk_daftar("retfq", 6, 32 * k + 0xCB48)
+    rk_daftar("xlatb", 6, 32 * k + 0xD7)
+    rk_daftar_semua("clts sysret invd wbinvd", 6, 32 * k + 0x060F, 256)
+    rk_daftar_semua("wrmsr - rdmsr rdpmc sysenter sysexit", 6, 32 * k + 0x300F, 256)
+    rk_daftar("sysretq", 6, 32 * k + 0x070F48)
+    rk_daftar("sysexitq", 6, 32 * k + 0x350F48)
+    rk_daftar("emms", 6, 32 * k + 0x770F)
+    rk_daftar_semua("swapgs rdtscp", 6, 32 * k + 0xF8010F, 0x10000)
+    rk_daftar_semua("vmcall vmlaunch vmresume vmxoff", 6, 32 * k + 0xC1010F, 0x10000)
+    rk_daftar_semua("monitor mwait clac stac", 6, 32 * k + 0xC8010F, 0x10000)
+    rk_daftar_semua("xgetbv xsetbv", 6, 32 * k + 0xD0010F, 0x10000)
+    rk_daftar_semua("lfence mfence sfence", 6, 32 * k + 0xE8AE0F, 0x80000)
+    rk_daftar("endbr64", 6, 32 * k + 0xFA1E0FF3)
+    rk_daftar("vzeroall", 6, 32 * k + 0x77FCC5)
+    // teks, selain yang dipakai compiler
+    rk_daftar_semua("insb insd outsb outsd", 6, 63 * k + 0x6C, 1)
+    rk_daftar_semua("insw outsw", 6, 63 * k + 0x6D66, 512)
+    rk_daftar_semua("cmpsb - - - - - - - scasb scasd", 6, 63 * k + 0xA6, 1)
+    rk_daftar("stosd", 6, 63 * k + 0xAB)
+    rk_daftar("lodsd", 6, 63 * k + 0xAD)
+    rk_daftar_semua("movsw - cmpsw - - - stosw - lodsw - scasw", 6, 63 * k + 0xA566, 256)
+    rk_daftar_semua("cmpsq - - - - - - - scasq", 6, 63 * k + 0xA748, 256)
+    rk_daftar_semua("repe repne", 6, 34 * k + 2, 1)
+    rk_daftar_semua("repz repnz", 6, 34 * k + 2, 1)
+    // bentuk lain, lihat rk_umum
+    rk_daftar_semua("sgdt sidt lgdt lidt - - - invlpg", 6, 60 * k + 0x010101, 0x100000)
+    rk_daftar_semua("- - lldt ltr verr verw", 6, 60 * k + 0x010200, 0x100000)
+    rk_daftar_semua("sldt str", 6, 60 * k + 0x010300, 0x100000)
+    rk_daftar("smsw", 6, 60 * k + 0x410301)
+    rk_daftar("lmsw", 6, 60 * k + 0x610201)
+    rk_daftar_semua("fxsave fxrstor - - xsave xrstor xsaveopt clflush", 6, 60 * k + 0x0101AE, 0x100000)
+    rk_daftar_semua("fxsave64 fxrstor64 - - xsave64 xrstor64 xsaveopt64", 6, 60 * k + 0x8101AE, 0x100000)
+    rk_daftar_semua("clwb clflushopt", 6, 60 * k + 0x666101AE, 0x100000)
+    rk_daftar("prefetchw", 6, 60 * k + 0x11010D)
+    rk_daftar("cmpxchg8b", 6, 60 * k + 0x1101C7)
+    rk_daftar("cmpxchg16b", 6, 60 * k + 0x9101C7)
+    rk_daftar_semua("rdrand rdseed", 6, 60 * k + 0x6104C7, 0x100000)
+    rk_daftar_semua("rdfsbase rdgsbase wrfsbase wrgsbase", 6, 60 * k + 0xF30105AE, 0x100000)
+    rk_daftar("cmpxchg", 6, 60 * k + 0x0106B0)
+    rk_daftar("movnti", 6, 60 * k + 0x0107C3)
+    rk_daftar("adcx", 6, 60 * k + 0x660308F6)
+    rk_daftar("adox", 6, 60 * k + 0xF30308F6)
+    rk_daftar("movbe", 6, 60 * k + 0x0309F0)
+    rk_daftar_semua("shld shrd", 6, 60 * k + 0x010AA4, 8)
+    rk_daftar("in", 6, 60 * k + 0x0BE4)
+    rk_daftar("out", 6, 60 * k + 0x0CE6)
+    rk_daftar("int", 6, 60 * k + 0x0DCD)
+    rk_daftar_semua("loopne loope loop jrcxz", 6, 60 * k + 0x19E0, 1)
+    rk_daftar_semua("loopnz loopz", 6, 60 * k + 0x19E0, 1)
+    rk_daftar_semua("pmovsxbw - - pmovsxwd - pmovsxdq", 6, 60 * k + 0x66330E20, 1)
+    rk_daftar_semua("pmovzxbw - - pmovzxwd - pmovzxdq", 6, 60 * k + 0x66330E30, 1)
+    rk_daftar_semua("pmovsxbd - - pmovsxwq", 6, 60 * k + 0x66230E21, 1)
+    rk_daftar_semua("pmovzxbd - - pmovzxwq", 6, 60 * k + 0x66230E31, 1)
+    rk_daftar_semua("pmovsxbq pmovzxbq", 6, 60 * k + 0x66130E22, 16)
+    rk_daftar("movddup", 6, 60 * k + 0xF2310E12)
+    rk_daftar("cvtps2pd", 6, 60 * k + 0x310E5A)
+    rk_daftar("cvtdq2pd", 6, 60 * k + 0xF3310EE6)
+    rk_daftar_semua("movhlps - - - movlhps", 6, 60 * k + 0x010F12, 1)
+    rk_daftar("maskmovdqu", 6, 60 * k + 0x66010FF7)
+    rk_daftar_semua("movlps - - - movhps", 6, 60 * k + 0x011012, 1)
+    rk_daftar_semua("movlpd - - - movhpd", 6, 60 * k + 0x66011012, 1)
+    rk_daftar("movntps", 6, 60 * k + 0x01112B)
+    rk_daftar("movntpd", 6, 60 * k + 0x6601112B)
+    rk_daftar("movntdq", 6, 60 * k + 0x660111E7)
+    rk_daftar("lddqu", 6, 60 * k + 0xF24112F0)
+    rk_daftar("movntdqa", 6, 60 * k + 0x6643122A)
+    rk_daftar("movmskps", 6, 60 * k + 0x011350)
+    rk_daftar("movmskpd", 6, 60 * k + 0x66011350)
+    rk_daftar("pextrb", 6, 60 * k + 0x66051414)
+    rk_daftar("pextrw", 6, 60 * k + 0x66151415)
+    rk_daftar_semua("pextrd pextrq", 6, 60 * k + 0x66251416, 0x100000)
+    rk_daftar("pinsrb", 6, 60 * k + 0x66051520)
+    rk_daftar("pinsrw", 6, 60 * k + 0x661115C4)
+    rk_daftar_semua("pinsrd pinsrq", 6, 60 * k + 0x66251522, 0x100000)
+    rk_daftar("roundss", 6, 60 * k + 0x6625160A)
+    rk_daftar("roundsd", 6, 60 * k + 0x6635160B)
+    rk_daftar("insertps", 6, 60 * k + 0x66251621)
+    rk_daftar("cmpss", 6, 60 * k + 0xF32116C2)
+    rk_daftar("cmpsd", 6, 60 * k + 0xF23116C2)
+    rk_daftar("cvtsi2ss", 6, 60 * k + 0xF301172A)
+    rk_daftar_semua("cvttss2si cvtss2si", 6, 60 * k + 0xF301182C, 1)
+    // BMI, lihat rk_bmi
+    rk_daftar("andn", 6, 61 * k + 0x2F2)
+    rk_daftar("pdep", 6, 61 * k + 0x32F5)
+    rk_daftar("pext", 6, 61 * k + 0x22F5)
+    rk_daftar("mulx", 6, 61 * k + 0x32F6)
+    rk_daftar("bzhi", 6, 61 * k + 0x1002F5)
+    rk_daftar_semua("bextr shlx sarx shrx", 6, 61 * k + 0x1002F7, 0x1000)
+    rk_daftar_semua("blsr blsmsk blsi", 6, 61 * k + 0x12002F3, 0x1000000)
+    rk_daftar("rorx", 6, 61 * k + 0x3033F0)
+    // AVX dan AVX2 selebihnya, lihat rk_avx
+    rk_daftar_semua("vpunpcklbw vpunpcklwd vpunpckldq vpacksswb vpcmpgtb vpcmpgtw vpcmpgtd vpackuswb vpunpckhbw vpunpckhwd vpunpckhdq vpackssdw vpunpcklqdq vpunpckhqdq", 6, 45 * k + 0x1160, 1)
+    rk_daftar_semua("vpcmpeqb vpcmpeqw vpcmpeqd", 6, 45 * k + 0x1174, 1)
+    rk_daftar_semua("vpaddq vpmullw - - vpsubusb vpsubusw vpminub - vpaddusb vpaddusw vpmaxub vpandn vpavgb - - vpavgw vpmulhuw vpmulhw - - vpsubsb vpsubsw vpminsw - vpaddsb vpaddsw vpmaxsw", 6, 45 * k + 0x11D4, 1)
+    rk_daftar_semua("vpmuludq - vpsadbw - - - - vpsubq", 6, 45 * k + 0x11F4, 1)
+    rk_daftar_semua("vpshufb vphaddw vphaddd vphaddsw - vphsubw vphsubd vphsubsw - vpsignw vpsignd vpmulhrsw vpermilps vpermilpd", 6, 45 * k + 0x1200, 1)
+    rk_daftar_semua("vpmuldq vpcmpeqq - vpackusdw", 6, 45 * k + 0x1228, 1)
+    rk_daftar_semua("vpcmpgtq vpminsb vpminsd vpminuw vpminud vpmaxsb vpmaxsd vpmaxuw vpmaxud vpmulld", 6, 45 * k + 0x1237, 1)
+    rk_daftar_semua("vpsrlvd vpsravd vpsllvd", 6, 45 * k + 0x1245, 1)
+    rk_daftar_semua("vpsrlvq - vpsllvq", 6, 45 * k + 0x5245, 1)
+    rk_daftar_semua("vaesenc vaesenclast vaesdec vaesdeclast", 6, 45 * k + 0x12DC, 1)
+    rk_daftar_semua("vandpd vandnpd vorpd vxorpd vaddpd vmulpd - - vsubpd vminpd vdivpd vmaxpd", 6, 45 * k + 0x1154, 1)
+    rk_daftar_semua("vunpcklps vunpckhps", 6, 45 * k + 0x114, 1)
+    rk_daftar_semua("vhaddpd vhsubpd", 6, 45 * k + 0x117C, 1)
+    rk_daftar_semua("vhaddps vhsubps", 6, 45 * k + 0x317C, 1)
+    rk_daftar_semua("vfmadd132pd vfmadd213pd vfmadd231pd", 6, 45 * k + 0x5298, 16)
+    rk_daftar_semua("vfmsub132ps vfmsub213ps vfmsub231ps", 6, 45 * k + 0x129A, 16)
+    rk_daftar_semua("vfmsub132pd vfmsub213pd vfmsub231pd", 6, 45 * k + 0x529A, 16)
+    rk_daftar_semua("vfnmadd132ps vfnmadd213ps vfnmadd231ps", 6, 45 * k + 0x129C, 16)
+    rk_daftar_semua("vfnmadd132pd vfnmadd213pd vfnmadd231pd", 6, 45 * k + 0x529C, 16)
+    rk_daftar_semua("vfmadd132ss vfmadd213ss vfmadd231ss", 6, 45 * k + 0x701299, 16)
+    rk_daftar_semua("vfmadd132sd vfmadd213sd vfmadd231sd", 6, 45 * k + 0x905299, 16)
+    rk_daftar("vsqrtss", 6, 45 * k + 0x702151)
+    rk_daftar_semua("vsqrtsd - - - - - - vaddsd vmulsd - - vsubsd vminsd vdivsd vmaxsd", 6, 45 * k + 0x903151, 1)
+    rk_daftar("vcvtss2sd", 6, 45 * k + 0x70215A)
+    rk_daftar("vcvtsd2ss", 6, 45 * k + 0x90315A)
+    rk_daftar("vsqrtpd", 6, 45 * k + 0x101151)
+    rk_daftar_semua("vrsqrtps vrcpps", 6, 45 * k + 0x100152, 1)
+    rk_daftar("vmovsldup", 6, 45 * k + 0x102112)
+    rk_daftar_semua("vtestps vtestpd - - - - - - - vptest - - - - - vpabsw vpabsd", 6, 45 * k + 0x10120E, 1)
+    rk_daftar("vlddqu", 6, 45 * k + 0x11031F0)
+    rk_daftar("vmovupd", 6, 45 * k + 0x1201110)
+    rk_daftar("vmovapd", 6, 45 * k + 0x1201128)
+    rk_daftar("vmovsd", 6, 45 * k + 0x1A03110)
+    rk_daftar("vpbroadcastd", 6, 45 * k + 0x301258)
+    rk_daftar("vpbroadcastq", 6, 45 * k + 0x8301259)
+    rk_daftar("vpbroadcastb", 6, 45 * k + 0x1301278)
+    rk_daftar("vpbroadcastw", 6, 45 * k + 0x2301279)
+    rk_daftar("vbroadcastsd", 6, 45 * k + 0x28301219)
+    rk_daftar("vbroadcastf128", 6, 45 * k + 0x3030121A)
+    rk_daftar("vbroadcasti128", 6, 45 * k + 0x3030125A)
+    rk_daftar("vcvtps2pd", 6, 45 * k + 0x40015A)
+    rk_daftar("vcvtdq2pd", 6, 45 * k + 0x4021E6)
+    rk_daftar_semua("vpmovsxwd - vpmovsxdq", 6, 45 * k + 0x401223, 1)
+    rk_daftar_semua("vpmovzxbw - - vpmovzxwd - vpmovzxdq", 6, 45 * k + 0x401230, 1)
+    rk_daftar_semua("vpmovsxbd - - vpmovsxwq", 6, 45 * k + 0x4401221, 1)
+    rk_daftar_semua("vpmovzxbd - - vpmovzxwq", 6, 45 * k + 0x4401231, 1)
+    rk_daftar_semua("vpmovsxbq vpmovzxbq", 6, 45 * k + 0x8401222, 16)
+    rk_daftar_semua("vpsrlw vpsraw vpsllw", 6, 45 * k + 0x2501171, 0x2000000)
+    rk_daftar_semua("vpsrlq vpsrldq - - vpsllq vpslldq", 6, 45 * k + 0x2501173, 0x1000000)
+    rk_daftar("vperm2f128", 6, 45 * k + 0x20B01306)
+    rk_daftar("vperm2i128", 6, 45 * k + 0x20B01346)
+    rk_daftar_semua("vblendps vblendpd vpblendw vpalignr", 6, 45 * k + 0xB0130C, 1)
+    rk_daftar("vpblendd", 6, 45 * k + 0xB01302)
+    rk_daftar("vshufps", 6, 45 * k + 0xB001C6)
+    rk_daftar("vshufpd", 6, 45 * k + 0xB011C6)
+    rk_daftar("vcmpps", 6, 45 * k + 0xB001C2)
+    rk_daftar("vcmppd", 6, 45 * k + 0xB011C2)
+    rk_daftar("vdpps", 6, 45 * k + 0xB01340)
+    rk_daftar("vpshufd", 6, 45 * k + 0xC01170)
+    rk_daftar("vpshufhw", 6, 45 * k + 0xC02170)
+    rk_daftar("vpshuflw", 6, 45 * k + 0xC03170)
+    rk_daftar_semua("vpermq vpermpd", 6, 45 * k + 0x20C05300, 1)
+    rk_daftar_semua("vroundps vroundpd", 6, 45 * k + 0xC01308, 1)
+    rk_daftar("vpermps", 6, 45 * k + 0x20001216)
+    rk_daftar("vpermd", 6, 45 * k + 0x20001236)
+    rk_daftar("vinsertf128", 6, 45 * k + 0xD01318)
+    rk_daftar("vinserti128", 6, 45 * k + 0xD01338)
+    rk_daftar("vmovmskps", 6, 45 * k + 0xE00150)
+    rk_daftar("vmovmskpd", 6, 45 * k + 0xE01150)
+    rk_daftar("vpmovmskb", 6, 45 * k + 0xE011D7)
+    kembali 0
 }
 
 // hitungan: angka, tetapan, + - * / ( ), dan paling banyak satu label
@@ -21898,9 +22129,18 @@ tak_aman fungsi rk_prima(angka64 p0) -> angka64 {
         RK_nilai = e_[5]
         kembali q
     akhir
-    jika e_[4] > 4 maka kembali 0 akhir
+    jika e_[4] > 4 dan e_[4] != 9 maka kembali 0 akhir
     RK_nilai = 0
     RK_simbol = RK_kata
+    jika e_[4] == 9 maka
+        p = q
+        selama p[0] == 32 { p = p + 1 }
+        jika p[0] == 119 dan p[1] == 114 dan p[2] == 116 maka
+            jika p[4] != 46 atau p[5] != 46 atau p[6] != 103 atau p[7] != 111 atau p[8] != 116 maka kembali 0 akhir
+            RK_got = 1
+            kembali alamat(p) + 9
+        akhir
+    akhir
     kembali q
 }
 
@@ -21974,6 +22214,11 @@ tak_aman fungsi rk_operan(angka64 p0, penunjuk<angka64> o) -> angka64 {
     akhir
     jika c == 91 maka kembali rk_memori(alamat(p) + 1, o) akhir
     jika c == 10 atau c == 59 maka kembali 0 akhir
+    jika c == 36 dan p[1] <= 32 dan o[1] == 0 maka
+        // $: alamat instruksi ini sendiri, untuk jmp $
+        o[0] = 4
+        kembali alamat(p) + 1
+    akhir
     angka64 r = rk_hitungan(alamat(p))
     o[0] = 3
     o[5] = RK_nilai
@@ -21993,6 +22238,20 @@ tak_aman fungsi rk_memori(angka64 p0, penunjuk<angka64> o) -> angka64 {
     o[7] = 0
     angka64 tanda = 1
     angka64 nisbi = 0
+    selama p[0] == 32 { p = p + 1 }
+    jika p[1] == 115 dan (p[2] == 58 atau p[2] == 32) dan A6 == 0 maka
+        angka64 sg = rk_baca_kata(alamat(p))
+        penunjuk<angka64> es_ = RK_kata
+        jika sg != 0 dan es_[4] == 5 dan bitKanan(es_[5], 16) == 7 maka
+            penunjuk<angka8> titik = sg
+            selama titik[0] == 32 { titik = titik + 1 }
+            jika titik[0] != 58 maka kembali 0 akhir
+            angka64 nomor = bitAND(es_[5], 255)
+            RK_segmen = 0x26 + nomor * 8
+            jika nomor >= 4 maka RK_segmen = 0x60 + nomor akhir
+            p = titik + 1
+        akhir
+    akhir
     selama 1 == 1 {
         selama p[0] == 32 { p = p + 1 }
         angka64 c = p[0]
@@ -22056,12 +22315,13 @@ tak_aman fungsi rk_memori(angka64 p0, penunjuk<angka64> o) -> angka64 {
         akhir
         p = p + 1
     }
+    jika RK_nisbi == 1 dan o[6] != 0 dan o[2] < 0 dan o[3] < 0 maka nisbi = 1 akhir
     jika nisbi == 1 maka
         jika o[2] >= 0 atau o[3] >= 0 atau o[6] == 0 maka kembali 0 akhir
         o[2] = 0 - 2
     selain
-        // alamat mutlak: biarkan nasm yang menangani
-        jika o[6] != 0 atau (o[2] < 0 dan o[3] < 0) maka kembali 0 akhir
+        // alamat mutlak ditulis 32 bit bertanda
+        jika A6 == 1 dan (o[6] != 0 atau (o[2] < 0 dan o[3] < 0)) maka kembali 0 akhir
         jika o[5] < 0 - 2147483648 atau o[5] > 2147483647 maka kembali 0 akhir
     akhir
     // [r*2] tanpa basis lebih pendek sebagai [r + r]
@@ -22117,6 +22377,11 @@ tak_aman fungsi rk_inti(angka64 kode, angka64 reg, penunjuk<angka64> o, angka64 
     angka64 rex = bitAND(w, 1) * 8 + bitAND(bitKanan(reg, 1), 4)
     angka64 mem = 0
     jika o[0] == 2 maka mem = 1 akhir
+    jika mem == 1 dan RK_segmen != 0 maka
+        k[n] = angka8(RK_segmen)
+        n += 1
+        RK_segmen = 0
+    akhir
     jika bitAND(w, 2) != 0 maka
         k[n] = 0x66
         n += 1
@@ -22168,20 +22433,26 @@ tak_aman fungsi rk_inti(angka64 kode, angka64 reg, penunjuk<angka64> o, angka64 
         // [rel nama]
         k[n] = angka8(reg + 5)
         RK_kode += n + 5
-        kembali rk_catat(o[6], d - 4 - sisa, 1, RK_kode - 4 - RK_kode0)
+        angka64 jenis = 1
+        jika RK_got == 1 maka jenis = 9 akhir
+        RK_got = 0
+        kembali rk_catat(o[6], d - 4 - sisa, jenis, RK_kode - 4 - RK_kode0)
     akhir
     angka64 mod = 128
     angka64 nd = 4
     jika b < 0 maka
         mod = 0
     selain
-        jika d == 0 dan bitAND(b, 7) != 5 maka
-            mod = 0
-            nd = 0
-        selain
-            jika d >= 0 - 128 dan d <= 127 maka
-                mod = 64
-                nd = 1
+        // jarak berupa label selalu 4 byte
+        jika o[6] == 0 maka
+            jika d == 0 dan bitAND(b, 7) != 5 maka
+                mod = 0
+                nd = 0
+            selain
+                jika d >= 0 - 128 dan d <= 127 maka
+                    mod = 64
+                    nd = 1
+                akhir
             akhir
         akhir
     akhir
@@ -22200,6 +22471,10 @@ tak_aman fungsi rk_inti(angka64 kode, angka64 reg, penunjuk<angka64> o, angka64 
         n += 1
     akhir
     RK_kode += n
+    jika o[6] != 0 maka
+        rk_tulis(0, 4)
+        kembali rk_catat(o[6], d, 3, RK_kode - 4 - RK_kode0)
+    akhir
     jika nd > 0 maka kembali rk_tulis(d, nd) akhir
     kembali 1
 }
@@ -22266,9 +22541,10 @@ tak_aman fungsi rk_dua(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunju
         atas = 1
     akhir
     jika atas == 1 maka
-        // ah dan kawan-kawan tidak bisa bersama REX; memori diserahkan ke nasm
-        jika a[0] != 1 atau b[0] == 2 maka kembali 0 akhir
-        jika a[3] == 0 dan a[2] > 3 maka kembali 0 akhir
+        // ah dan kawan-kawan tidak bisa bersama REX
+        jika a[0] == 2 dan (a[2] >= 8 atau a[3] >= 8) maka kembali 0 akhir
+        jika b[0] == 2 dan (b[2] >= 8 atau b[3] >= 8) maka kembali 0 akhir
+        jika a[0] == 1 dan a[3] == 0 dan a[2] > 3 maka kembali 0 akhir
         jika b[0] == 1 dan b[3] == 0 dan b[2] > 3 maka kembali 0 akhir
     akhir
     jika a[0] == 3 maka kembali 0 akhir
@@ -22386,25 +22662,47 @@ tak_aman fungsi rk_lain(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunj
     jika kelas == 48 maka
         // xmm, angka 8 bit; nomor /r ada di bit 20-22 kodenya
         jika n != 2 atau a[0] != 1 atau a[3] != 1 atau a[1] != 16 maka kembali 0 akhir
+        angka64 nomor = bitAND(bitKanan(kode, 20), 7)
+        jika b[0] != 3 maka
+            // jumlah geserannya di xmm atau memori
+            jika bitAND(nomor, 1) == 1 atau (b[0] == 1 dan b[3] != 1) atau (b[0] == 2 dan b[1] != 0 dan b[1] != 16) maka kembali 0 akhir
+            kembali rk_inti(0x660100C0 + nomor * 8 + bitAND(kode, 15), a[2], b, 0, 0)
+        akhir
         jika b[0] != 3 atau b[1] != 0 atau b[6] != 0 atau b[5] < 0 atau b[5] > 255 maka kembali 0 akhir
-        rk_inti(kode - bitAND(kode, 0x700000), bitAND(bitKanan(kode, 20), 7), a, 0, 1)
+        rk_inti(kode - nomor * 0x100000, nomor, a, 0, 1)
         kembali rk_byte(b[5])
+    akhir
+    // ukuran memori yang tidak disebut mengikuti registernya; setcc selalu satu byte
+    jika a[0] == 2 dan a[1] == 0 maka
+        jika kelas == 14 maka a[1] = 1 akhir
+        jika (kelas == 15 atau kelas == 41 atau kelas == 44) dan n == 2 dan rk_gpr(b) == 1 maka a[1] = b[1] akhir
     akhir
     angka64 u = a[1]
     angka64 lebar = 1
     jika u == 1 maka lebar = 0 akhir
+    jika kelas == 46 maka
+        jika n != 1 atau a[0] != 2 atau (u != 0 dan u != 1) maka kembali 0 akhir
+        kembali rk_inti(0x10018, kode, a, 0, 0)
+    akhir
+    jika kelas == 43 maka
+        jika n != 1 atau a[0] != 2 atau (u != 0 dan u != 4) maka kembali 0 akhir
+        kembali rk_inti(0x100AE, kode, a, 0, 0)
+    akhir
     jika kelas >= 13 dan kelas <= 19 dan kelas != 14 dan kelas != 15 maka
         // register, register/memori
-        jika n != 2 atau rk_gpr(a) == 0 atau b[0] == 3 atau (b[0] == 1 dan b[3] != 0) maka kembali 0 akhir
-        jika u == 1 maka kembali 0 akhir
+        jika n != 2 atau rk_gpr(a) == 0 atau b[0] == 3 atau u == 1 maka kembali 0 akhir
+        jika b[0] == 1 dan b[3] != 0 maka
+            // movzx eax, ah: hanya tanpa REX
+            jika kelas != 17 atau b[3] != 3 atau u == 8 atau a[2] >= 8 maka kembali 0 akhir
+        akhir
         jika kelas == 13 atau kelas == 16 maka
             jika b[1] != 0 dan b[1] != u maka kembali 0 akhir
             jika kelas == 13 maka kode += 0x10040 akhir
-            // awalan F3 harus sebelum 66
-            jika u == 2 dan kode > 0xFFFFFF maka kembali 0 akhir
+            // F3 dan 66 bersamaan: segmen dulu, lalu 66, lalu F3
             kembali rk_inti(kode, a[2], b, rk_w(u, a, a), 0)
         akhir
         jika kelas == 17 maka
+            jika b[0] == 2 dan b[1] == 0 dan u == 2 maka b[1] = 1 akhir
             jika b[1] != 1 dan b[1] != 2 maka kembali 0 akhir
             jika b[1] >= u maka kembali 0 akhir
             angka64 w = rk_w(u, a, a)
@@ -22418,7 +22716,21 @@ tak_aman fungsi rk_lain(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunj
         jika b[0] != 2 atau (b[1] != 0 dan b[1] != u) maka kembali 0 akhir
         kembali rk_inti(0x8D, a[2], b, rk_w(u, a, a), 0)
     akhir
-    jika a[0] == 1 dan a[3] != 0 maka kembali 0 akhir
+    jika kelas == 41 dan n == 2 dan ((a[0] == 1 dan a[3] == 3) atau (b[0] == 1 dan b[3] == 3)) maka
+        // xchg al, ah dan sejenisnya, hanya tanpa REX
+        penunjuk<angka64> r1 = a
+        penunjuk<angka64> r2 = b
+        jika a[0] == 2 maka
+            r1 = b
+            r2 = a
+        akhir
+        jika r1[0] != 1 atau r1[1] != 1 atau r2[0] == 3 atau (r1[3] == 0 dan r1[2] > 3) atau (r1[3] != 0 dan r1[3] != 3) maka kembali 0 akhir
+        jika r2[0] == 1 dan (r2[1] != 1 atau (r2[3] == 0 dan r2[2] > 3) atau (r2[3] != 0 dan r2[3] != 3)) maka kembali 0 akhir
+        jika r2[0] == 2 dan ((r2[1] != 0 dan r2[1] != 1) atau r2[2] >= 8 atau r2[3] >= 8) maka kembali 0 akhir
+        kembali rk_inti(0x86, r1[2], r2, 0, 0)
+    akhir
+    // ah dan kawan-kawan boleh untuk geseran, not, neg, mul, div, inc, dec, dan setcc
+    jika a[0] == 1 dan a[3] != 0 dan (a[3] != 3 atau (kelas != 4 dan kelas != 5 dan kelas != 7 dan kelas != 14)) maka kembali 0 akhir
     jika kelas == 10 atau kelas == 11 atau kelas == 12 maka
         jika n != 1 maka kembali 0 akhir
         jika a[0] == 3 maka
@@ -22436,7 +22748,8 @@ tak_aman fungsi rk_lain(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunj
     jika kelas == 8 atau kelas == 9 maka
         jika n != 1 maka kembali 0 akhir
         jika a[0] == 1 maka
-            jika u != 8 maka kembali 0 akhir
+            jika u != 8 dan u != 2 maka kembali 0 akhir
+            jika u == 2 maka rk_byte(0x66) akhir
             jika a[2] >= 8 maka rk_byte(0x41) akhir
             jika kelas == 8 maka kembali rk_byte(0x50 + bitAND(a[2], 7)) akhir
             kembali rk_byte(0x58 + bitAND(a[2], 7))
@@ -22515,22 +22828,31 @@ tak_aman fungsi rk_lain(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunj
         kembali rk_byte(b[5])
     akhir
     jika kelas == 41 maka
-        jika n != 2 atau b[0] != 1 atau b[3] != 0 atau b[1] != u maka kembali 0 akhir
-        jika a[0] == 2 maka kembali rk_inti(0x86 + lebar, b[2], a, rk_w(u, a, b), 0) akhir
-        jika u == 1 atau a[2] == 0 atau b[2] == 0 maka kembali 0 akhir
+        jika n != 2 atau b[0] == 3 maka kembali 0 akhir
+        jika a[0] == 2 maka
+            jika rk_gpr(b) == 0 atau b[1] != u maka kembali 0 akhir
+            kembali rk_inti(0x86 + lebar, b[2], a, rk_w(u, a, b), 0)
+        akhir
+        jika b[0] == 2 maka
+            jika b[1] != 0 dan b[1] != u maka kembali 0 akhir
+            kembali rk_inti(0x86 + lebar, a[2], b, wa, 0)
+        akhir
+        jika b[3] != 0 atau b[1] != u maka kembali 0 akhir
+        jika u == 1 maka kembali rk_inti(0x86, a[2], b, rk_w(1, a, b), 0) akhir
+        jika a[2] == 0 atau b[2] == 0 maka
+            // bentuk pendek 90 + r; xchg eax, eax tidak boleh menjadi nop
+            angka64 lawan = a[2] + b[2]
+            jika u == 4 dan lawan == 0 maka kembali rk_inti(0x87, 0, b, 0, 0) akhir
+            jika u == 2 maka rk_byte(0x66) akhir
+            angka64 rx = bitAND(u, 8) + bitKanan(lawan, 3)
+            jika rx != 0 maka rk_byte(64 + rx) akhir
+            kembali rk_byte(0x90 + bitAND(lawan, 7))
+        akhir
         kembali rk_inti(0x87, a[2], b, wa, 0)
-    akhir
-    jika kelas == 46 maka
-        jika n != 1 atau a[0] != 2 atau (u != 0 dan u != 1) maka kembali 0 akhir
-        kembali rk_inti(0x10018, kode, a, 0, 0)
     akhir
     jika kelas == 44 maka
         jika n != 2 atau b[0] != 1 atau b[3] != 0 atau b[1] != u maka kembali 0 akhir
         kembali rk_inti(0x100C0 + lebar, b[2], a, rk_w(u, a, b), 0)
-    akhir
-    jika kelas == 43 maka
-        jika n != 1 atau a[0] != 2 atau (u != 0 dan u != 4) maka kembali 0 akhir
-        kembali rk_inti(0x100AE, kode, a, 0, 0)
     akhir
     jika kelas == 42 maka
         jika n != 1 atau a[0] != 1 atau u < 4 maka kembali 0 akhir
@@ -22545,13 +22867,36 @@ tak_aman fungsi rk_lain(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunj
 tak_aman fungsi rk_avx(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, angka64 n) -> angka64 {
     // instruksi AVX. bentuk 0: r, r, r/m   1: r, r/m   2: muat atau simpan   3: r, xmm/m32
     // 4: r, separuhnya   5: r, r, angka   6: xmm/m, ymm, angka   7: xmm, xmm, xmm/m32   8: xmm dan m32
+    // 9 dan 10 seperti 7 dan 8 dengan m64   11: r, r, r/m, angka   12: r, r/m, angka
+    // 13: ymm, ymm, xmm/m, angka   14: r32, r
+    // tambahan (bit 24 ke atas): di bentuk 3 lebar memori (ditambah 32 bila tujuannya harus ymm), di bentuk 4
+    // pembaginya, di bentuk 5 nomor di modrm, di bentuk 2, 8, dan 10 selisih kode untuk menyimpan, selain itu
+    // 32 bila hanya untuk ymm
     penunjuk<angka64> c = b + 8
     angka64 bentuk = bitAND(bitKanan(kode, 20), 15)
+    angka64 lengkap = 0
+    jika bentuk == 0 atau bentuk == 5 atau bentuk == 7 atau bentuk == 9 maka lengkap = 3 akhir
+    jika bentuk == 11 atau bentuk == 13 maka lengkap = 4 akhir
+    // vfmadd dan kawan-kawan (peta 2, kode 90 sampai BF) selalu tiga operan
+    jika bitAND(kode, 0xF00) == 0x200 dan bitAND(kode, 255) >= 0x90 dan bitAND(kode, 255) < 0xC0 maka lengkap = 0 akhir
+    jika lengkap > 0 dan n == lengkap - 1 maka
+        // vaddps a, b sama dengan vaddps a, a, b
+        n = lengkap
+        c = b
+        b = a
+    akhir
+    jika bentuk == 5 dan n == 3 dan c[0] != 3 maka kembali rk_avx_geser(kode, a, b, c) akhir
     angka64 tambahan = bitKanan(kode, 24)
     angka64 v = 0
-    angka64 byte_ = 0 - 1
+    angka64 skalar = 0
+    jika bentuk == 7 atau bentuk == 8 maka skalar = 4 akhir
+    jika bentuk == 9 atau bentuk == 10 maka
+        skalar = 8
+        bentuk -= 2
+    akhir
     penunjuk<angka64> r = a
     penunjuk<angka64> m = b
+    penunjuk<angka64> i8 = c
     jika (bentuk == 2 atau bentuk == 8) dan a[0] == 2 maka
         r = b
         m = a
@@ -22561,55 +22906,354 @@ tak_aman fungsi rk_avx(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, a
         r = b
         m = a
     akhir
+    jika bentuk == 14 maka
+        jika n != 2 atau rk_gpr(a) == 0 atau a[1] != 4 atau b[0] != 1 maka kembali 0 akhir
+        r = b
+    akhir
     jika r[0] != 1 atau (r[3] != 1 dan r[3] != 4) maka kembali 0 akhir
     angka64 lebar = r[1]
     angka64 reg = r[2]
+    jika bentuk == 14 maka reg = a[2] akhir
     angka64 lebar_m = lebar
-    jika bentuk == 0 atau bentuk == 5 atau bentuk == 7 maka
-        jika n != 3 atau b[0] != 1 atau b[1] != lebar atau b[3] != r[3] maka kembali 0 akhir
+    angka64 lebar_r = lebar
+    jika bentuk == 0 atau bentuk == 5 atau bentuk == 7 atau bentuk == 11 atau bentuk == 13 maka
+        jika b[0] != 1 atau b[1] != lebar atau b[3] != r[3] maka kembali 0 akhir
+        jika bentuk < 11 dan n != 3 maka kembali 0 akhir
+        jika bentuk >= 11 dan n != 4 maka kembali 0 akhir
         v = b[2]
         m = c
+        i8 = c + 8
         jika bentuk == 5 maka
             reg = tambahan
             v = a[2]
             m = b
+            i8 = c
         akhir
     akhir
-    jika bentuk == 5 atau bentuk == 6 maka
-        jika n != 3 atau c[0] != 3 atau c[1] != 0 atau c[6] != 0 atau c[5] < 0 atau c[5] > 255 maka kembali 0 akhir
-        byte_ = c[5]
+    jika (bentuk == 0 atau bentuk == 11 atau bentuk == 12) dan tambahan == 32 dan lebar != 32 maka kembali 0 akhir
+    jika (bentuk == 6 atau bentuk == 12) dan n != 3 maka kembali 0 akhir
+    angka64 berangka = 0
+    jika bentuk == 5 atau bentuk == 6 atau (bentuk >= 11 dan bentuk <= 13) maka
+        jika rk_i8(i8) == 0 maka kembali 0 akhir
+        berangka = 1
     akhir
     jika ((bentuk >= 1 dan bentuk <= 4) atau bentuk == 8) dan n != 2 maka kembali 0 akhir
-    jika bentuk >= 7 dan lebar != 16 maka kembali 0 akhir
-    jika bentuk == 8 dan m[0] != 2 maka kembali 0 akhir
-    jika bentuk == 3 atau bentuk >= 7 maka
-        lebar_m = 4
-        jika m[0] == 1 maka lebar_m = 16 akhir
+    jika skalar != 0 maka
+        jika lebar != 16 atau (bentuk == 8 dan m[0] != 2) maka kembali 0 akhir
+        lebar_m = skalar
+        lebar_r = 16
+    akhir
+    jika bentuk == 3 maka
+        lebar_m = bitAND(tambahan, 31)
+        jika tambahan == 0 maka lebar_m = 4 akhir
+        jika tambahan >= 32 dan lebar != 32 maka kembali 0 akhir
+        lebar_r = 16
+        // siaran 128 bit hanya dari memori
+        jika lebar_m == 16 dan m[0] == 1 maka kembali 0 akhir
     akhir
     jika bentuk == 4 maka
         lebar_m = lebar / 2
-        jika m[0] == 1 maka lebar_m = 16 akhir
+        jika tambahan != 0 maka lebar_m = lebar / tambahan akhir
+        lebar_r = 16
     akhir
-    jika bentuk == 6 maka
+    jika bentuk == 6 atau bentuk == 13 maka
         jika lebar != 32 maka kembali 0 akhir
         lebar_m = 16
+        lebar_r = 16
     akhir
     jika m[0] == 1 maka
-        jika m[1] != lebar_m atau (m[3] != 1 dan m[3] != 4) maka kembali 0 akhir
+        jika m[1] != lebar_r atau (m[3] != 1 dan m[3] != 4) maka kembali 0 akhir
     selain
-        jika m[0] != 2 atau (m[1] != 0 dan m[1] != lebar_m) atau m[2] == 0 - 2 maka kembali 0 akhir
+        jika m[0] != 2 atau (m[1] != 0 dan m[1] != lebar_m) maka kembali 0 akhir
     akhir
+    jika bentuk == 1 dan tambahan == 1 dan m[0] == 1 maka kembali 0 akhir
     // tulis dengan REX, lalu ganti REX dengan awalan VEX
-    penunjuk<angka8> k = RK_kode
-    rk_inti(bitAND(kode, 255), reg, m, 1, 0)
-    jika m[0] == 2 dan m[7] == 1 maka k = k + 1 akhir
+    angka64 awal = RK_kode + rk_awalan_memori(m)
+    rk_inti(bitAND(kode, 255), reg, m, 1, berangka)
+    angka64 isi_ = (15 - v) * 8 + bitAND(bitKanan(kode, 12), 3) + bitAND(bitKanan(kode, 14), 1) * 128
+    jika lebar == 32 maka isi_ += 4 akhir
+    rk_vex(awal, bitAND(bitKanan(kode, 8), 15), isi_, m)
+    jika berangka == 1 maka rk_byte(i8[5]) akhir
+    kembali 1
+}
+
+tak_aman fungsi rk_avx_geser(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, penunjuk<angka64> c) -> angka64 {
+    // vpsrld dan kawan-kawan dengan jumlah geseran di xmm atau memori 16 byte
+    angka64 nomor = bitKanan(kode, 24)
+    jika bitAND(nomor, 1) == 1 atau a[0] != 1 atau (a[3] != 1 dan a[3] != 4) atau b[0] != 1 atau b[3] != a[3] maka kembali 0 akhir
+    jika (c[0] == 1 dan c[3] != 1) atau (c[0] == 2 dan c[1] != 0 dan c[1] != 16) maka kembali 0 akhir
+    angka64 awal = RK_kode + rk_awalan_memori(c)
+    rk_inti(0xC0 + nomor * 8 + bitAND(kode, 15), a[2], c, 1, 0)
+    rk_vex(awal, 1, (15 - b[2]) * 8 + 1 + a[3] - bitAND(a[3], 1), c)
+    kembali 1
+}
+
+tak_aman fungsi rk_kosong(penunjuk<angka8> p) -> angka64 {
+    // 1 bila sisa barisnya kosong
+    selama p[0] == 32 { p = p + 1 }
+    jika p[0] == 10 atau p[0] == 59 atau p[0] == 0 maka kembali 1 akhir
+    kembali 0
+}
+
+tak_aman fungsi rk_istimewa(angka64 kelas, penunjuk<angka64> a, penunjuk<angka64> b, angka64 n) -> angka64 {
+    // mov, push, dan pop dengan register kendali (kelas 5), debug (6), dan segmen (7)
+    jika kelas == 8 atau kelas == 9 maka
+        jika n != 1 atau a[3] != 7 atau a[2] < 4 maka kembali 0 akhir
+        rk_byte(15)
+        kembali rk_byte(0xA0 + (a[2] - 4) * 8 + kelas - 8)
+    akhir
+    jika kelas != 2 atau n != 2 maka kembali 0 akhir
+    penunjuk<angka64> s = a
+    penunjuk<angka64> g = b
+    angka64 arah = 2
+    jika a[0] != 1 atau a[3] < 5 maka
+        s = b
+        g = a
+        arah = 0
+    akhir
+    jika s[0] != 1 atau s[3] < 5 maka kembali 0 akhir
+    jika s[3] < 7 maka
+        jika rk_gpr(g) == 0 atau g[1] != 8 maka kembali 0 akhir
+        kembali rk_inti(0x10020 + arah + s[3] - 5, s[2], g, 0, 0)
+    akhir
+    jika g[0] == 2 maka
+        jika g[1] != 0 dan g[1] != 2 maka kembali 0 akhir
+        kembali rk_inti(0x8C + arah, s[2], g, 0, 0)
+    akhir
+    jika rk_gpr(g) == 0 atau g[1] == 1 atau (arah == 2 dan s[2] == 1) maka kembali 0 akhir
+    // ke segmen hanya 16 bit bawah yang dibaca, jadi tanpa awalan
+    jika arah == 2 maka kembali rk_inti(0x8E, s[2], g, 0, 0) akhir
+    jika g[1] == 2 maka kembali rk_inti(0x8C, s[2], g, 2, 0) akhir
+    kembali rk_inti(0x8C, s[2], g, 0, 0)
+}
+
+tak_aman fungsi rk_i8(penunjuk<angka64> o) -> angka64 {
+    // 1 bila o angka 0 sampai 255
+    jika o[0] == 3 dan o[1] == 0 dan o[6] == 0 dan o[5] >= 0 dan o[5] <= 255 maka kembali 1 akhir
+    kembali 0
+}
+
+tak_aman fungsi rk_xmm(penunjuk<angka64> o) -> angka64 {
+    jika o[0] == 1 dan o[3] == 1 maka kembali 1 akhir
+    kembali 0
+}
+
+tak_aman fungsi rk_umum(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, angka64 n) -> angka64 {
+    // instruksi yang jarang, menurut bentuknya. kode: awalan * 2^24 + REX.W * 2^23 + nomor * 2^20 +
+    // peta * 2^16 + bentuk * 2^8 + byte kode
+    penunjuk<angka64> c = b + 8
+    angka64 bentuk = bitAND(bitKanan(kode, 8), 255)
+    angka64 nomor = bitAND(bitKanan(kode, 20), 7)
+    angka64 w = bitAND(bitKanan(kode, 23), 1)
+    kode = bitAND(kode, 0xFF0700FF)
+    angka64 u = a[1]
+    jika bentuk == 13 maka
+        jika n != 1 atau rk_i8(a) == 0 maka kembali 0 akhir
+        rk_byte(kode)
+        kembali rk_byte(a[5])
+    akhir
+    jika bentuk == 25 maka
+        // loop dan jrcxz hanya punya lompatan 8 bit
+        jika n != 1 atau a[0] != 3 atau a[6] == 0 atau a[5] != 0 atau a[1] != 0 maka kembali 0 akhir
+        kembali rk_catat_lompat(a[6], kode)
+    akhir
+    jika n == 0 maka kembali 0 akhir
+    jika bentuk <= 5 maka
+        jika n != 1 maka kembali 0 akhir
+        jika bentuk == 1 maka
+            jika a[0] != 2 atau u != 0 maka kembali 0 akhir
+            kembali rk_inti(kode, nomor, a, w, 0)
+        akhir
+        jika bentuk == 2 atau bentuk == 3 maka
+            // r/m16; yang menyimpan (3) juga ke register 32 dan 64 bit
+            jika a[0] == 2 maka
+                jika u != 0 dan u != 2 maka kembali 0 akhir
+                kembali rk_inti(kode, nomor, a, 0, 0)
+            akhir
+            jika rk_gpr(a) == 0 atau u == 1 atau (bentuk == 2 dan u != 2) maka kembali 0 akhir
+            // sldt ke register 64 bit sama dengan ke 32 bit, seperti yang ditulis nasm
+            jika bentuk == 3 dan (u != 8 atau bitAND(kode, 255) == 1 atau nomor == 1) maka w = rk_w(u, a, a) akhir
+            kembali rk_inti(kode, nomor, a, w, 0)
+        akhir
+        jika rk_gpr(a) == 0 atau u == 1 atau (bentuk == 5 dan u == 2) maka kembali 0 akhir
+        kembali rk_inti(kode, nomor, a, rk_w(u, a, a), 0)
+    akhir
+    jika n < 2 maka kembali 0 akhir
+    jika bentuk == 6 atau bentuk == 7 maka
+        // r/m, r
+        jika n != 2 atau rk_gpr(b) == 0 atau a[0] == 3 atau (u != 0 dan u != b[1]) atau (a[0] == 1 dan a[3] != 0) maka kembali 0 akhir
+        jika bentuk == 7 maka
+            jika a[0] != 2 atau b[1] < 4 maka kembali 0 akhir
+        selain
+            jika b[1] != 1 maka kode += 1 akhir
+        akhir
+        kembali rk_inti(kode, b[2], a, rk_w(b[1], a, b), 0)
+    akhir
+    jika bentuk == 8 maka
+        jika n != 2 atau rk_gpr(a) == 0 atau u < 4 atau b[0] == 3 atau (b[1] != 0 dan b[1] != u) atau (b[0] == 1 dan b[3] != 0) maka kembali 0 akhir
+        kembali rk_inti(kode, a[2], b, bitKanan(u, 3), 0)
+    akhir
+    jika bentuk == 9 maka
+        // movbe
+        jika n != 2 maka kembali 0 akhir
+        penunjuk<angka64> r = a
+        penunjuk<angka64> m = b
+        jika a[0] == 2 maka
+            r = b
+            m = a
+            kode += 1
+        akhir
+        jika rk_gpr(r) == 0 atau m[0] != 2 atau r[1] == 1 atau (m[1] != 0 dan m[1] != r[1]) maka kembali 0 akhir
+        kembali rk_inti(kode, r[2], m, rk_w(r[1], r, r), 0)
+    akhir
+    jika bentuk == 10 maka
+        // shld, shrd
+        jika n != 3 atau rk_gpr(b) == 0 atau b[1] == 1 atau a[0] == 3 atau (u != 0 dan u != b[1]) atau (a[0] == 1 dan a[3] != 0) maka kembali 0 akhir
+        w = rk_w(b[1], b, b)
+        jika c[0] == 1 maka
+            jika c[1] != 1 atau c[2] != 1 atau c[3] != 0 maka kembali 0 akhir
+            kembali rk_inti(kode + 1, b[2], a, w, 0)
+        akhir
+        jika rk_i8(c) == 0 maka kembali 0 akhir
+        rk_inti(kode, b[2], a, w, 1)
+        kembali rk_byte(c[5])
+    akhir
+    jika bentuk == 11 atau bentuk == 12 maka
+        // in al/ax/eax, dx atau angka; out sebaliknya
+        jika n != 2 maka kembali 0 akhir
+        penunjuk<angka64> r = a
+        penunjuk<angka64> pintu = b
+        jika bentuk == 12 maka
+            r = b
+            pintu = a
+        akhir
+        jika rk_gpr(r) == 0 atau r[2] != 0 atau r[1] == 8 maka kembali 0 akhir
+        jika r[1] == 2 maka rk_byte(0x66) akhir
+        jika r[1] != 1 maka kode += 1 akhir
+        jika pintu[0] == 1 maka
+            jika pintu[1] != 2 atau pintu[2] != 2 atau pintu[3] != 0 maka kembali 0 akhir
+            kembali rk_byte(kode + 8)
+        akhir
+        jika rk_i8(pintu) == 0 maka kembali 0 akhir
+        rk_byte(kode)
+        kembali rk_byte(pintu[5])
+    akhir
+    // sisanya memakai xmm
+    jika bentuk == 14 atau bentuk == 15 atau bentuk == 18 maka
+        // xmm, xmm/memori; ukuran memorinya di nomor
+        jika n != 2 atau rk_xmm(a) == 0 maka kembali 0 akhir
+        jika b[0] == 1 maka
+            jika b[3] != 1 atau bentuk == 18 maka kembali 0 akhir
+        selain
+            jika b[0] != 2 atau bentuk == 15 atau (b[1] != 0 dan b[1] != bitKiri(1, nomor)) maka kembali 0 akhir
+        akhir
+        kembali rk_inti(kode, a[2], b, 0, 0)
+    akhir
+    jika bentuk == 16 atau bentuk == 17 maka
+        jika n != 2 maka kembali 0 akhir
+        angka64 lebar = 16
+        jika bentuk == 16 maka lebar = 8 akhir
+        jika a[0] == 2 dan rk_xmm(b) == 1 dan (u == 0 atau u == lebar) maka
+            jika bentuk == 16 maka kode += 1 akhir
+            kembali rk_inti(kode, b[2], a, 0, 0)
+        akhir
+        jika bentuk == 17 atau rk_xmm(a) == 0 atau b[0] != 2 atau (b[1] != 0 dan b[1] != 8) maka kembali 0 akhir
+        kembali rk_inti(kode, a[2], b, 0, 0)
+    akhir
+    jika bentuk == 19 maka
+        jika n != 2 atau rk_gpr(a) == 0 atau u != 4 atau rk_xmm(b) == 0 maka kembali 0 akhir
+        kembali rk_inti(kode, a[2], b, 0, 0)
+    akhir
+    jika bentuk == 20 atau bentuk == 21 maka
+        // pextr/pinsr: xmm, register atau memori selebar 2^nomor, angka
+        penunjuk<angka64> x = b
+        penunjuk<angka64> g = a
+        jika bentuk == 21 maka
+            x = a
+            g = b
+        akhir
+        angka64 lebar = bitKiri(1, nomor)
+        angka64 lebar_r = 4
+        jika nomor == 3 maka lebar_r = 8 akhir
+        jika n != 3 atau rk_xmm(x) == 0 atau rk_i8(c) == 0 atau g[0] == 3 maka kembali 0 akhir
+        jika g[0] == 1 dan (g[3] != 0 atau g[1] != lebar_r) maka kembali 0 akhir
+        jika g[0] == 2 dan g[1] != 0 dan g[1] != lebar maka kembali 0 akhir
+        jika bentuk == 20 dan nomor == 1 dan g[0] == 1 maka
+            // pextrw ke register memakai kode lama
+            rk_inti(0x660100C5, g[2], x, 0, 1)
+        selain
+            rk_inti(kode, x[2], g, bitKanan(nomor, 1) * bitAND(nomor, 1), 1)
+        akhir
+        kembali rk_byte(c[5])
+    akhir
+    jika bentuk == 22 maka
+        jika n != 3 atau rk_xmm(a) == 0 atau rk_i8(c) == 0 atau b[0] == 3 atau (b[0] == 1 dan b[3] != 1) maka kembali 0 akhir
+        jika b[0] == 2 dan b[1] != 0 dan b[1] != bitKiri(1, nomor) maka kembali 0 akhir
+        rk_inti(kode, a[2], b, 0, 1)
+        kembali rk_byte(c[5])
+    akhir
+    jika bentuk == 23 maka
+        // cvtsi2ss
+        jika n != 2 atau rk_xmm(a) == 0 atau b[0] == 3 atau (b[1] != 4 dan b[1] != 8) atau (b[0] == 1 dan b[3] != 0) maka kembali 0 akhir
+        kembali rk_inti(kode, a[2], b, bitKanan(b[1], 3), 0)
+    akhir
+    jika bentuk == 24 maka
+        jika n != 2 atau rk_gpr(a) == 0 atau u < 4 atau b[0] == 3 atau (b[0] == 1 dan b[3] != 1) atau (b[0] == 2 dan b[1] != 0 dan b[1] != 4) maka kembali 0 akhir
+        kembali rk_inti(kode, a[2], b, bitKanan(u, 3), 0)
+    akhir
+    kembali 0
+}
+
+tak_aman fungsi rk_bmi(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, angka64 n) -> angka64 {
+    // BMI: register umum dengan awalan VEX. kode seperti rk_avx; bentuk 0: r, r, r/m   1: r, r/m, r
+    // 2: r, r/m dengan nomor di modrm   3: r, r/m, angka
+    penunjuk<angka64> c = b + 8
+    angka64 bentuk = bitAND(bitKanan(kode, 20), 15)
+    angka64 u = a[1]
+    angka64 v = 0
+    angka64 reg = a[2]
+    penunjuk<angka64> m = b
+    jika rk_gpr(a) == 0 atau u < 4 maka kembali 0 akhir
+    jika bentuk == 2 maka
+        jika n != 2 maka kembali 0 akhir
+        v = a[2]
+        reg = bitKanan(kode, 24)
+    selain
+        jika n != 3 maka kembali 0 akhir
+        jika bentuk < 2 maka
+            penunjuk<angka64> r = b
+            jika bentuk == 0 maka m = c selain r = c akhir
+            jika rk_gpr(r) == 0 atau r[1] != u maka kembali 0 akhir
+            v = r[2]
+        selain
+            jika rk_i8(c) == 0 maka kembali 0 akhir
+        akhir
+    akhir
+    jika m[0] == 3 atau (m[0] == 1 dan (m[3] != 0 atau m[1] != u)) atau (m[0] == 2 dan m[1] != 0 dan m[1] != u) maka kembali 0 akhir
+    angka64 awal = RK_kode + rk_awalan_memori(m)
+    rk_inti(bitAND(kode, 255), reg, m, 1, bitKanan(bentuk + 1, 2))
+    rk_vex(awal, bitAND(bitKanan(kode, 8), 15), (15 - v) * 8 + bitAND(bitKanan(kode, 12), 3) + bitAND(u, 8) * 16, m)
+    jika bentuk == 3 maka rk_byte(c[5]) akhir
+    kembali 1
+}
+
+tak_aman fungsi rk_awalan_memori(penunjuk<angka64> m) -> angka64 {
+    // banyaknya byte yang ditulis rk_inti sebelum REX untuk operan ini
+    angka64 h = 0
+    jika m[0] == 2 maka
+        jika m[7] == 1 maka h += 1 akhir
+        jika RK_segmen != 0 maka h += 1 akhir
+    akhir
+    kembali h
+}
+
+tak_aman fungsi rk_vex(penunjuk<angka8> k, angka64 peta, angka64 isi_, penunjuk<angka64> m) {
+    // instruksi di k sudah ditulis dengan REX tanpa peta; REX diganti awalan VEX 2 atau 3 byte.
+    // m: operan memorinya, karena letak labelnya ikut bergeser
     angka64 rex = k[0]
     angka64 ujung = RK_kode - alamat(k)
-    angka64 peta = bitAND(bitKanan(kode, 8), 15)
-    angka64 isi_ = (15 - v) * 8 + bitAND(bitKanan(kode, 12), 3)
-    jika lebar == 32 maka isi_ += 4 akhir
     angka64 geser = 2
-    jika bitAND(rex, 3) == 0 dan peta == 1 maka geser = 1 akhir
+    jika bitAND(rex, 3) == 0 dan peta == 1 dan isi_ < 128 maka geser = 1 akhir
     angka64 i = ujung - 1
     selama i > 0 {
         k[i + geser] = k[i]
@@ -22628,8 +23272,11 @@ tak_aman fungsi rk_avx(angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, a
         k[2] = angka8(isi_)
     akhir
     RK_kode += geser
-    jika byte_ >= 0 maka rk_byte(byte_) akhir
-    kembali 1
+    jika m[0] == 2 dan m[6] != 0 maka
+        penunjuk<angka64> t = RK_tambal - 32
+        t[0] = t[0] + geser
+    akhir
+    kembali 0
 }
 
 tak_aman fungsi rk_pecahan(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b, angka64 n) -> angka64 {
@@ -22759,7 +23406,7 @@ tak_aman fungsi rk_isi_data(angka64 p0, angka64 ukuran) -> angka64 {
             p = q
             jika RK_simbol != 0 maka
                 jika ukuran != 8 maka kembali 0 akhir
-                rk_catat(RK_simbol, RK_nilai, 4, RK_data - RK_data0)
+                jika RK_di_kode == 1 maka rk_catat(RK_simbol, RK_nilai, 2, RK_data - RK_kode0) selain rk_catat(RK_simbol, RK_nilai, 4, RK_data - RK_data0) akhir
                 RK_nilai = 0
             akhir
             jika ukuran != 8 dan rk_muat(RK_nilai, ukuran) == 0 maka kembali 0 akhir
@@ -22776,6 +23423,17 @@ tak_aman fungsi rk_arahan(angka64 kelas, angka64 kode, angka64 p0) -> angka64 {
     // section, align, db, resq, dan sejenisnya; alamat sesudahnya, atau 0
     penunjuk<angka8> p = p0
     jika kelas == 52 maka
+        jika RK_bagian == 1 dan A6 == 0 maka
+            // instruksi yang belum dikenal perakit ini: byte ditulis langsung ke kode
+            angka64 simpan = RK_data
+            RK_data = RK_kode
+            RK_di_kode = 1
+            angka64 sesudah = rk_isi_data(p0, kode)
+            RK_di_kode = 0
+            RK_kode = RK_data
+            RK_data = simpan
+            kembali sesudah
+        akhir
         jika RK_bagian != 2 maka kembali 0 akhir
         kembali rk_isi_data(p0, kode)
     akhir
@@ -22787,6 +23445,31 @@ tak_aman fungsi rk_arahan(angka64 kelas, angka64 kode, angka64 p0) -> angka64 {
         jika p[1] == 98 dan p[2] == 115 maka RK_bagian = 3 akhir
         selama p[0] != 10 dan p[0] != 0 { p = p + 1 }
         kembali alamat(p)
+    akhir
+    jika kelas == 51 dan kode == 2 maka
+        // extern nama atau extern nama:weak
+        jika RK_objek == 0 maka kembali 0 akhir
+        selama p[0] == 32 { p = p + 1 }
+        angka64 ql = rk_baca_kata(alamat(p))
+        penunjuk<angka64> el = RK_kata
+        jika ql == 0 atau el[4] != 0 maka kembali 0 akhir
+        p = ql
+        el[4] = 9
+        el[5] = 0
+        jika p[0] == 58 maka
+            jika rk_kata_sama(p, ":weak") == 0 maka kembali 0 akhir
+            el[5] = 1
+            p = p + 5
+        akhir
+        // tiga simbol pertama bagian kode, data, dan bss
+        RK_luar += 1
+        el[6] = RK_luar + 3
+        kembali alamat(p)
+    akhir
+    jika kelas == 51 dan kode == 1 maka
+        selama p[0] == 32 { p = p + 1 }
+        jika rk_kata_sama(p, "rel") == 0 maka kembali 0 akhir
+        RK_nisbi = 1
     akhir
     jika kelas == 51 maka
         selama p[0] != 10 dan p[0] != 0 { p = p + 1 }
@@ -22910,9 +23593,10 @@ tak_aman fungsi rk_persen(penunjuk<angka8> p, angka64 m1, angka64 m2) -> angka64
     jika rk_kata_sama(p, "%else") > 0 maka kembali rk_cari_akhir(rk_lewati_baris(p), 0) akhir
     jika rk_kata_sama(p, "%endif") > 0 maka kembali rk_lewati_baris(p) akhir
     jika rk_kata_sama(p, "%use") > 0 maka kembali rk_lewati_baris(p) akhir
-    // %ifdef ADA_C: perakit ini tidak dipakai bila ada kode C, jadi selalu salah
+    // %ifdef ADA_C: benar bila programnya memanggil C
     jika rk_kata_sama(p, "%ifdef") > 0 maka
         jika rk_kata_sama(p + 7, "ADA_C") == 0 maka kembali 0 akhir
+        jika RK_objek == 1 maka kembali rk_lewati_baris(p) akhir
         kembali rk_cari_akhir(rk_lewati_baris(p), 1)
     akhir
     n = rk_kata_sama(p, "%define")
@@ -22923,6 +23607,12 @@ tak_aman fungsi rk_persen(penunjuk<angka8> p, angka64 m1, angka64 m2) -> angka64
         jika q == 0 maka kembali 0 akhir
         penunjuk<angka64> d = RK_kata
         jika d[4] != 0 maka kembali 0 akhir
+        penunjuk<angka8> isi_ = q
+        jika rk_kosong(isi_) == 1 maka
+            d[4] = 4
+            d[5] = 1
+            kembali rk_akhir_baris(isi_)
+        akhir
         q = rk_hitungan(q)
         jika q == 0 atau RK_simbol != 0 maka kembali 0 akhir
         d[4] = 4
@@ -23067,6 +23757,7 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
         angka64 kode = bitAND(e_[5], 0xFFFFFFFF)
         angka64 dikunci = 0
         angka64 awalan = 0
+        RK_segmen = 0
         jika kelas == 34 maka
             // rep: awalan untuk instruksi teks sesudahnya. lock: untuk hitungan yang tujuannya memori
             angka64 kunci = kode
@@ -23079,17 +23770,48 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
             kode = bitAND(e_[5], 0xFFFFFFFF)
             jika e_[4] != 6 maka kembali alamat(baris) akhir
             jika kunci == 1 maka
-                jika kelas != 44 dan kelas != 7 dan (kelas != 1 atau kode == 7) maka kembali alamat(baris) akhir
+                // cmpxchg, cmpxchg8b/16b, bts, btr, btc, not, neg, dan xchg juga boleh, selain di ARM64
+                angka64 boleh = 0
+                jika kelas == 44 atau kelas == 7 atau (kelas == 1 dan kode != 7) maka boleh = 1 akhir
+                jika A6 == 0 maka
+                    jika kelas == 41 atau (kelas == 15 dan kode != 4) atau (kelas == 5 dan kode <= 3) maka boleh = 1 akhir
+                    jika kelas == 60 dan (bitAND(kode, 0xFFFF) == 0x06B0 atau bitAND(kode, 0xFFFF) == 0x01C7) maka boleh = 1 akhir
+                akhir
+                jika boleh == 0 maka kembali alamat(baris) akhir
                 jika A6 == 0 maka rk_byte(0xF0) akhir
                 dikunci = 1
                 awalan = 1
             selain
-                jika kelas != 33 maka kembali alamat(baris) akhir
-                jika A6 == 0 maka rk_byte(0xF3) akhir
+                // movsd dan cmpsd tanpa operan adalah instruksi teks
+                jika kelas == 23 atau (kelas == 60 dan kode == 0xF23116C2) maka
+                    jika rk_kosong(p) == 0 maka kembali alamat(baris) akhir
+                    jika kelas == 23 maka kode = 0xA5 selain kode = 0xA7 akhir
+                    kelas = 63
+                akhir
+                jika kelas != 33 dan kelas != 63 maka kembali alamat(baris) akhir
+                jika kunci == 3 maka
+                    jika A6 == 1 maka kembali alamat(baris) akhir
+                    rk_byte(0xF2)
+                selain
+                    jika A6 == 0 maka rk_byte(0xF3) akhir
+                akhir
                 awalan = 2
             akhir
         akhir
-        jika kelas >= 50 maka
+        jika (kelas == 23 atau (kelas == 60 dan kode == 0xF23116C2)) dan awalan == 0 maka
+            jika rk_kosong(p) == 1 maka
+                jika kelas == 23 maka kode = 0xA5 selain kode = 0xA7 akhir
+                kelas = 63
+            akhir
+        akhir
+        jika A6 == 1 dan kelas >= 60 maka kembali alamat(baris) akhir
+        jika (kelas >= 20 dan kelas <= 31) atau kelas == 47 atau kelas == 48 maka
+            jika bitAND(kode, 0x80000) != 0 maka
+                jika A6 == 1 maka kembali alamat(baris) akhir
+                kode -= 0x80000
+            akhir
+        akhir
+        jika kelas >= 50 dan kelas < 60 maka
             p = rk_arahan(kelas, kode, alamat(p))
             jika alamat(p) == 0 maka kembali alamat(baris) akhir
             p = rk_akhir_baris(p)
@@ -23097,7 +23819,15 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
             lewati
         akhir
         jika RK_bagian != 1 maka kembali alamat(baris) akhir
-        jika A6 == 0 dan (kelas == 32 atau kelas == 33) maka
+        jika kelas == 32 dan kode == 0xC3 dan A6 == 0 dan rk_kosong(p) == 0 maka
+            // ret n
+            p = rk_hitungan(alamat(p))
+            jika alamat(p) == 0 atau RK_simbol != 0 atau RK_nilai < 0 atau RK_nilai > 65535 maka kembali alamat(baris) akhir
+            rk_byte(0xC2)
+            rk_tulis(RK_nilai, 2)
+            kode = 0
+        akhir
+        jika A6 == 0 dan (kelas == 32 atau kelas == 33 atau kelas == 63) maka
             selama kode > 0 {
                 rk_byte(kode)
                 kode = bitKanan(kode, 8)
@@ -23114,7 +23844,7 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
         selama p[0] == 32 { p = p + 1 }
         jika p[0] != 10 dan p[0] != 59 dan p[0] != 0 maka
             selama 1 == 1 {
-                jika n == 3 maka kembali alamat(baris) akhir
+                jika n == 4 maka kembali alamat(baris) akhir
                 p = rk_operan(alamat(p), o + n * 8)
                 jika alamat(p) == 0 maka kembali alamat(baris) akhir
                 n += 1
@@ -23125,6 +23855,15 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
         akhir
         jika dikunci == 1 dan o[0] != 2 maka kembali alamat(baris) akhir
         angka64 jadi = 0
+        jika n == 4 dan kelas != 45 maka kembali alamat(baris) akhir
+        jika kelas == 11 dan n == 1 dan o[0] == 4 maka
+            // jmp $
+            jika A6 == 1 maka a6_w(0x14000000) selain rk_tulis(0xFEEB, 2) akhir
+            p = rk_akhir_baris(p)
+            jika alamat(p) == 0 maka kembali alamat(baris) akhir
+            lewati
+        akhir
+        jika o[0] == 4 atau o[8] == 4 atau (A6 == 1 dan kelas == 32 dan n > 0) maka kembali alamat(baris) akhir
         jika A6 == 1 maka
             jadi = a6_baris(kelas, kode, o, n, awalan, alamat(p))
             jika jadi == 0 maka kembali alamat(baris) akhir
@@ -23132,9 +23871,16 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
             jika alamat(p) == 0 maka kembali alamat(baris) akhir
             lewati
         akhir
-        jika kelas <= 3 maka
-            jadi = rk_dua(kelas, kode, o, o + 8, n)
-        selain
+        angka64 khusus = 0
+        jika kelas == 2 atau kelas == 8 atau kelas == 9 maka
+            jika (o[0] == 1 dan o[3] >= 5) atau (n == 2 dan o[8] == 1 dan o[11] >= 5) maka khusus = 1 akhir
+        akhir
+        jika kelas >= 60 maka khusus = kelas akhir
+        jika khusus == 1 maka jadi = rk_istimewa(kelas, o, o + 8, n) akhir
+        jika khusus == 60 maka jadi = rk_umum(kode, o, o + 8, n) akhir
+        jika khusus == 61 maka jadi = rk_bmi(kode, o, o + 8, n) akhir
+        jika khusus == 0 dan kelas <= 3 maka jadi = rk_dua(kelas, kode, o, o + 8, n) akhir
+        jika khusus == 0 dan kelas > 3 maka
             jika kelas == 45 maka
                 jadi = rk_avx(kode, o, o + 8, n)
             selain
@@ -23192,6 +23938,8 @@ tak_aman fungsi rk_ringkas() -> angka64 {
                 jika e_[4] != 1 maka kembali rk_tak_ada(alamat(e_)) akhir
                 angka64 jauh = e_[5] + geser[e_[6]] - (r[0] + geser[i] + 2)
                 jika jauh < 0 - 128 atau jauh > 127 maka
+                    // loop dan jrcxz tidak punya bentuk panjang
+                    jika r[2] >= 0xE0 maka kembali rk_tak_ada(alamat(e_)) akhir
                     r[3] = 6
                     jika r[2] == 16 maka r[3] = 5 akhir
                     berubah = 1
@@ -23241,6 +23989,7 @@ tak_aman fungsi rk_susun(penunjuk<angka8> k, angka64 dasar_data, angka64 dasar_b
                 selain
                     jika r[3] == 2 maka
                         ke[0] = angka8(0x70 + r[2])
+                        jika r[2] >= 0xE0 maka ke[0] = angka8(r[2]) akhir
                     selain
                         ke[0] = 15
                         ke[1] = angka8(0x80 + r[2])
@@ -23263,13 +24012,21 @@ tak_aman fungsi rk_susun(penunjuk<angka8> k, angka64 dasar_data, angka64 dasar_b
     r = RK_lompat0
     i = 0
     selama alamat(t) < RK_tambal {
-        angka64 v = rk_alamat_simbol(t[1], dasar_data, dasar_bss)
-        jika v == 0 - 1 maka kembali rk_tak_ada(t[1]) akhir
+        penunjuk<angka64> es_ = t[1]
+        angka64 v = rk_alamat_simbol(es_, dasar_data, dasar_bss)
+        jika v == 0 - 1 dan es_[4] != 9 maka kembali rk_tak_ada(es_) akhir
         v += t[2]
+        // di berkas objek, alamat yang baru diketahui ld dicatat sebagai relokasi dan diisi nol
+        angka64 dicatat = 0
+        jika RK_objek == 1 dan (t[3] != 1 atau es_[4] != 1) maka dicatat = 1 akhir
         penunjuk<angka8> di_ = k
         angka64 lebar = 8
         jika t[3] == 4 maka
             di_ = k + berkas_data + t[0]
+            jika dicatat == 1 maka
+                RK_rela_data = rk_rela(RK_rela_data, t, t[0])
+                v = 0
+            akhir
         selain
             selama i < n dan r[0] <= t[0] {
                 i += 1
@@ -23277,9 +24034,11 @@ tak_aman fungsi rk_susun(penunjuk<angka8> k, angka64 dasar_data, angka64 dasar_b
             }
             angka64 pos = t[0] + geser[i]
             di_ = k + 240 + pos
-            jika t[3] == 1 maka
-                v -= 0x4000F0 + pos
-                lebar = 4
+            jika t[3] == 1 maka v -= 0x4000F0 + pos akhir
+            jika t[3] != 2 maka lebar = 4 akhir
+            jika dicatat == 1 maka
+                RK_rela_kode = rk_rela(RK_rela_kode, t, pos)
+                v = 0
             akhir
         akhir
         angka64 b = 0
@@ -23291,6 +24050,138 @@ tak_aman fungsi rk_susun(penunjuk<angka8> k, angka64 dasar_data, angka64 dasar_b
         t = t + 4
     }
     kembali 1
+}
+
+tak_aman fungsi rk_rela(penunjuk<angka64> r, penunjuk<angka64> t, angka64 pos) -> angka64 {
+    // satu relokasi: letak, simbol * 2^32 + jenis, tambahan. Alamat isi berikutnya
+    penunjuk<angka64> e_ = t[1]
+    penunjuk<angka64> geser = RK_lompat
+    angka64 simbol = e_[4]
+    angka64 tambahan = t[2]
+    jika simbol == 9 maka
+        simbol = e_[6]
+    selain
+        // nama di program ini dicatat sebagai jarak dari awal bagiannya
+        tambahan += e_[5]
+        jika simbol == 1 maka tambahan += geser[e_[6]] akhir
+    akhir
+    // R_X86_64_PC32, _64, _32S, _GOTPCREL
+    angka64 jenis = 1
+    jika t[3] == 1 maka jenis = 2 akhir
+    jika t[3] == 3 maka jenis = 11 akhir
+    jika t[3] == 9 maka jenis = 9 akhir
+    r[0] = pos
+    r[1] = simbol * 4294967296 + jenis
+    r[2] = tambahan
+    kembali alamat(r) + 24
+}
+
+tak_aman fungsi rk_teks_ke(penunjuk<angka8> ke, penunjuk<angka8> dari_, angka64 n) -> angka64 {
+    // salin n byte lalu nol; alamat sesudahnya
+    angka64 i = 0
+    selama i < n {
+        ke[i] = dari_[i]
+        i += 1
+    }
+    ke[n] = 0
+    kembali alamat(ke) + n + 1
+}
+
+tak_aman fungsi rk_bagian_elf(penunjuk<angka64> b, angka64 nama_jenis, angka64 bendera, angka64 letak, angka64 besar, angka64 taut) {
+    // satu kepala bagian 64 byte. nama_jenis: nama + jenis * 2^32; taut: link + info * 2^32
+    b[0] = nama_jenis
+    b[1] = bendera
+    b[2] = 0
+    b[3] = letak
+    b[4] = besar
+    b[5] = taut
+    b[6] = 16
+    b[7] = 0
+    kembali 0
+}
+
+tak_aman fungsi rk_berkas_objek(penunjuk<angka8> k, angka64 n_kode, angka64 n_data, angka64 f_data, angka64 rela0, angka64 rela1) -> angka64 {
+    // lengkapi berkas objek ELF di k: kode di 240 dan data di f_data sudah tersusun, relokasi data mulai di
+    // rela0 dan relokasi kode mulai di rela1. Hasilnya besar berkasnya
+    angka64 dasar = alamat(k)
+    // simbol: kosong, tiga bagian, nama extern menurut urutannya, _start
+    penunjuk<angka64> sim = RK_rela_kode
+    angka64 n_sim = RK_luar + 5
+    angka64 i = 0
+    selama i < n_sim * 3 {
+        sim[i] = 0
+        i += 1
+    }
+    i = 1
+    selama i < 4 {
+        // STT_SECTION
+        sim[i * 3] = 3 * 4294967296 + i * 0x1000000000000
+        i += 1
+    }
+    angka64 nama0 = alamat(sim) + n_sim * 24
+    penunjuk<angka8> kosong_ = nama0
+    kosong_[0] = 0
+    angka64 nama = nama0 + 1
+    i = 0
+    selama i <= RK_topeng {
+        penunjuk<angka64> e_ = RK_tab + i * 64
+        jika e_[0] != 0 dan e_[4] == 9 maka
+            // STB_GLOBAL atau STB_WEAK
+            angka64 ke_ = e_[6] * 3
+            sim[ke_] = nama - nama0 + (16 + e_[5] * 16) * 4294967296
+            nama = rk_teks_ke(nama, e_[1], e_[2])
+        akhir
+        i += 1
+    }
+    penunjuk<angka64> m = rk_label_mulai()
+    penunjuk<angka64> geser = RK_lompat
+    sim[n_sim * 3 - 3] = nama - nama0 + 16 * 4294967296 + 0x1000000000000
+    sim[n_sim * 3 - 2] = m[5] + geser[m[6]]
+    penunjuk<angka8> tm = alamat("_start")
+    nama = rk_teks_ke(nama, tm, 6)
+    angka64 bag = nama
+    penunjuk<angka8> tb = alamat("|.text|.data|.bss|.rela.text|.rela.data|.symtab|.strtab|.shstrtab|.note.GNU-stack|")
+    nama = rk_teks_ke(nama, tb, 82)
+    penunjuk<angka8> pb = bag
+    i = 0
+    selama i < 82 {
+        jika pb[i] == 124 maka pb[i] = 0 akhir
+        i += 1
+    }
+    angka64 kepala = bitAND(nama - dasar + 15, 0 - 16)
+    penunjuk<angka64> b = dasar + kepala
+    angka64 s = 4294967296
+    i = 0
+    selama i < 8 {
+        b[i] = 0
+        i += 1
+    }
+    // jenis: 1 isi program, 2 simbol, 3 teks, 4 relokasi, 8 tanpa isi di berkas
+    rk_bagian_elf(b + 8, 1 + s, 6, 240, n_kode, 0)
+    rk_bagian_elf(b + 16, 7 + s, 3, f_data, n_data, 0)
+    rk_bagian_elf(b + 24, 13 + 8 * s, 3, f_data + n_data, RK_bss, 0)
+    rk_bagian_elf(b + 32, 18 + 4 * s, 64, rela1 - dasar, RK_rela_kode - rela1, 6 + s)
+    rk_bagian_elf(b + 40, 29 + 4 * s, 64, rela0 - dasar, rela1 - rela0, 6 + 2 * s)
+    rk_bagian_elf(b + 48, 40 + 2 * s, 0, alamat(sim) - dasar, n_sim * 24, 7 + 4 * s)
+    rk_bagian_elf(b + 56, 48 + 3 * s, 0, nama0 - dasar, bag - nama0, 0)
+    rk_bagian_elf(b + 64, 56 + 3 * s, 0, bag - dasar, 82, 0)
+    rk_bagian_elf(b + 72, 66 + s, 0, kepala, 0, 0)
+    i = 4
+    selama i < 9 {
+        b[i * 8 + 6] = 8
+        jika i < 7 maka b[i * 8 + 7] = 24 selain b[i * 8 + 6] = 1 akhir
+        i += 1
+    }
+    penunjuk<angka64> q = dasar
+    q[0] = 0x00010102464C457F
+    q[1] = 0
+    q[2] = 0x00000001003E0001
+    q[3] = 0
+    q[4] = 0
+    q[5] = kepala
+    q[6] = 0x0000004000000000
+    q[7] = 0x0008000A00400000
+    kembali kepala + 640
 }
 
 tak_aman fungsi rk_salin(angka64 ke, angka64 dari_, angka64 n) {
@@ -27577,15 +28468,20 @@ fungsi rk_pangkas(asm_teks) {
 
 fungsi rk_rakit(asm_teks, target, mode) {
     // rakit lalu tulis ke berkas target (mode 1), atau ke memori dan kembalikan nomor berkasnya (mode 2).
-    // Hasil 0 berarti ada yang tidak dikenal; RK_baris_gagal berisi barisnya
+    // Hasil 0 berarti ada yang tidak dikenal; RK_baris_gagal berisi barisnya. RK_objek = 1: berkas objek
     angka hasil = 0
+    RK_baris_gagal = ""
     jika CG_arm64 == 1 maka asm_teks = asm_teks + a6_runtime(asm_teks) akhir
     mentah {
         A6 = CG_arm64
         angka64 n = panjang(asm_teks)
         angka64 muat = n * 4 + 1048576
-        angka64 butir = 4096
-        selama butir < n / 48 { butir = butir * 2 }
+        angka64 butir = 4096 * RK_kali
+        selama butir < n / 48 * RK_kali { butir = butir * 2 }
+        RK_penuh = 0
+        RK_nisbi = 0
+        RK_luar = 0
+        RK_got = 0
         // semuanya satu peta memori; halaman yang tidak dipakai tidak memakan memori
         angka64 total = butir * 64 + 64 + muat * 4
         angka64 m = syscall(9, 0, total, 3, 0x4022, 0 - 1, 0)
@@ -27631,12 +28527,31 @@ fungsi rk_rakit(asm_teks, target, mode) {
                 jika bitAND(240 + n_kode, halaman - 1) != 0 maka a_data += halaman akhir
                 angka64 a_bss = bitAND(a_data + n_data + 15, 0 - 16)
                 angka64 besar = f_data + n_data
+                // berkas objek: ditambah relokasi, simbol, nama, dan kepala bagian
+                jika RK_objek == 1 maka besar += (RK_tambal - RK_tambal0) / 32 * 24 + RK_luar * 32 + n + 4096 akhir
                 angka64 k = syscall(9, 0, besar, 3, 34, 0 - 1, 0)
                 jika k < 0 maka lempar("memori tidak cukup untuk merakit") akhir
                 rk_salin(k + f_data, RK_data0, n_data)
                 penunjuk<angka8> biner = k
                 angka64 tersusun = 0
+                angka64 rela0 = bitAND(k + f_data + n_data + 15, 0 - 16)
+                angka64 rela1 = rela0
+                jika RK_objek == 1 maka
+                    // relokasi data lebih dulu; banyaknya sudah pasti
+                    penunjuk<angka64> t = RK_tambal0
+                    selama alamat(t) < RK_tambal {
+                        jika t[3] == 4 maka rela1 += 24 akhir
+                        t = t + 4
+                    }
+                    RK_rela_data = rela0
+                    RK_rela_kode = rela1
+                akhir
                 jika A6 == 1 maka tersusun = a6_susun(biner, a_data, a_bss, f_data) selain tersusun = rk_susun(biner, a_data, a_bss, f_data) akhir
+                jika tersusun == 1 dan RK_objek == 1 maka
+                    angka64 jadi = rk_berkas_objek(biner, n_kode, n_data, f_data, rela0, rela1)
+                    hasil = rk_simpan(k, jadi, target, mode)
+                    tersusun = 0
+                akhir
                 jika tersusun == 1 dan rk_kepala(biner, n_kode, n_data, a_data, f_data, a_bss) == 1 maka
                     hasil = rk_simpan(k, besar, target, mode)
                 akhir
@@ -27650,7 +28565,13 @@ fungsi rk_rakit(asm_teks, target, mode) {
         akhir
         bebas(op)
         syscall(11, m, total)
+        // tabel nama penuh: ulangi dengan yang lebih besar
+        jika RK_penuh == 1 dan RK_kali < 4096 maka
+            RK_kali = RK_kali * 8
+            hasil = 0 - 2
+        akhir
     }
+    jika hasil == 0 - 2 maka kembali rk_rakit(asm_teks, target, mode) akhir
     kembali hasil
 }
 
@@ -27709,31 +28630,36 @@ fungsi rd_pilihan_taut() {
     kembali h
 }
 
-// rakit lewat nasm dan ld. Hanya untuk program yang memanggil C, atau asm { } dengan instruksi yang
-// tidak dikenal perakit bawaan
-fungsi rakit_biner(nasm, dir, biner) {
-    tulisFileTeks("#{dir}/a.nasm", nasm)
-    angka rc = eksekusi("nasm -O1 -f elf64 #{dir}/a.nasm -o #{dir}/a.o")
-    jika rc == 0 maka
-        teks taut = rd_pilihan_taut()
-        teks ld = "ld -s #{dir}/a.o" + taut + " -o " + kutip_shell(biner)
-        jika taut == "" maka
-            rc = eksekusi(ld)
-        selain
-            // coba tanpa libc dulu supaya binernya tetap statis bila bisa
-            ld = ld + " -dynamic-linker /lib64/ld-linux-x86-64.so.2"
-            rc = eksekusi(ld + " 2>/dev/null")
-            jika rc != 0 maka rc = eksekusi(ld + " --as-needed -lc") akhir
-        akhir
+fungsi tautkan(asm_teks, dir, biner) {
+    // program yang memanggil C: berkas objeknya dibuat sendiri, lalu ditautkan ld dengan pustakanya
+    mentah { RK_objek = 1 }
+    angka rc = rk_rakit(asm_teks, "#{dir}/a.o", 1)
+    jika rc != 1 maka
+        eksekusi("rm -rf #{dir}")
+        asm_gagal()
+    akhir
+    teks taut = rd_pilihan_taut()
+    teks ld = "ld -s #{dir}/a.o" + taut + " -o " + kutip_shell(biner)
+    jika taut == "" maka
+        rc = eksekusi(ld)
+    selain
+        // coba tanpa libc dulu supaya binernya tetap statis bila bisa
+        ld = ld + " -dynamic-linker /lib64/ld-linux-x86-64.so.2"
+        rc = eksekusi(ld + " 2>/dev/null")
+        jika rc != 0 maka rc = eksekusi(ld + " --as-needed -lc") akhir
     akhir
     jika rc != 0 maka
         eksekusi("rm -rf #{dir}")
-        jika rc == 127 maka
-            utama_galat("Error: butuh nasm dan ld (binutils), tapi salah satunya tidak ditemukan")
-        akhir
-        utama_galat("Error: gagal merakit biner (kode #{rc})")
+        utama_galat("Error: ld gagal menautkan program dengan pustaka C (kode #{rc})")
     akhir
     kembali 0
+}
+
+fungsi asm_gagal() {
+    jika RK_baris_gagal == "" maka utama_galat("Error: gagal merakit atau menulis hasilnya") akhir
+    teks baris = trim(RK_baris_gagal)
+    jika CG_arm64 == 1 maka utama_galat("Error: '" + baris + "' belum didukung untuk ARM64") akhir
+    utama_galat("Error: '" + baris + "' di asm { } tidak dikenal. Periksa tulisannya; instruksi yang belum ada di loopc bisa ditulis sebagai byte, mis. db 0x0F, 0x01, 0xF8")
 }
 
 // kotak pasir (loopc --kotak)
@@ -27924,7 +28850,7 @@ fungsi utama(argv) {
     jika panjang(argv) < 2 maka
         cetak "loopc program.lp [argumen...]     compile lalu jalankan; bila salah, menunggu diperbaiki"
         cetak "loopc program.lp -o program       compile jadi biner"
-        cetak "loopc program.lp -o program.nasm  tulis assembly-nya saja"
+        cetak "loopc program.lp -o program.nasm  tulis assembly-nya saja; loopc program.nasm merakitnya"
         cetak "loopc --arm64 program.lp -o program   compile untuk Linux ARM64 (Raspberry Pi, Android/Termux)"
         cetak "loopc --cek program.lp           periksa kontrak saja, tanpa membuat biner"
         cetak "loopc --awasi program.lp         periksa ulang setiap kali berkas disimpan"
@@ -27979,8 +28905,9 @@ fungsi utama(argv) {
         // mode menunggu menjalankan ulang loopc tanpa --kotak, jadi tidak dipakai di kotak pasir
         jika kc_di_terminal() == 1 dan CG_kotak == "" maka CG_tunggu = argv akhir
     akhir
-    larik ast = parse_program(tokenisasi(G_src))
-    teks nasm = generate_nasm(ast)
+    // loopc program.nasm: rakit hasil -o program.nasm, tanpa kompilasi
+    teks nasm = G_src
+    jika tidak akhiriDengan(target, ".nasm") maka nasm = generate_nasm(parse_program(tokenisasi(G_src))) akhir
     jika CG_tampil_kontrak == 1 maka kembali 0 akhir
 
     teks keluaran = ""
@@ -28002,6 +28929,7 @@ fungsi utama(argv) {
         jika keluaran != "" maka
             angka jadi = rk_rakit(nasm, keluaran, 1)
             jika jadi < 0 maka utama_galat("Error: tidak bisa menulis #{keluaran}") akhir
+            jika jadi == 0 maka asm_gagal() akhir
             jika jadi == 1 maka kembali 0 akhir
         selain
             jadi = rk_rakit(nasm, "loop", 2)
@@ -28010,27 +28938,27 @@ fungsi utama(argv) {
         akhir
     akhir
 
-    jika CG_arm64 == 1 dan RK_baris_gagal != "" maka utama_galat("Error: '" + trim(RK_baris_gagal) + "' belum didukung untuk ARM64") akhir
-    // dari sini ke bawah butuh nasm dan ld, kecuali bila hanya berkas memori yang ditolak sistem
-    jika panjang(RD_luar) > 0 atau RK_baris_gagal != "" maka
-        jika eksekusi("command -v nasm >/dev/null && command -v ld >/dev/null") != 0 maka
-            jika panjang(RD_luar) > 0 maka utama_galat("Error: program yang memanggil C butuh nasm dan ld (binutils)") akhir
-            utama_galat("Error: '" + trim(RK_baris_gagal) + "' di asm { } tidak dikenal perakit bawaan. Benahi, atau pasang nasm dan ld (binutils)")
-        akhir
+    // sampai di sini bila memanggil C, ada yang tidak dikenal, atau sistem menolak berkas memori
+    jika RK_baris_gagal != "" maka asm_gagal() akhir
+    jika panjang(RD_luar) > 0 maka
+        jika eksekusi("command -v ld >/dev/null") != 0 maka utama_galat("Error: program yang memanggil C butuh ld (binutils)") akhir
     akhir
     teks dir = "#{folder_sementara()}/loop-#{_sistemPID()}-#{waktumilisdetik()}"
     jika eksekusi("mkdir -m 700 #{dir}") != 0 maka
         utama_galat("Error: tidak bisa membuat folder sementara #{dir}")
     akhir
     jika keluaran != "" maka
-        rakit_biner(nasm, dir, keluaran)
+        tautkan(nasm, dir, keluaran)
         eksekusi("rm -rf #{dir}")
         kembali 0
     akhir
     jika panjang(RD_luar) > 0 maka
-        rakit_biner(nasm, dir, "#{dir}/a")
+        tautkan(nasm, dir, "#{dir}/a")
     selain
-        jika rk_rakit(nasm, "#{dir}/a", 1) != 1 maka rakit_biner(nasm, dir, "#{dir}/a") akhir
+        jika rk_rakit(nasm, "#{dir}/a", 1) != 1 maka
+            eksekusi("rm -rf #{dir}")
+            asm_gagal()
+        akhir
     akhir
     // bacaFile() di program butuh tahu letak compiler
     teks perintah = "LOOPC=" + kutip_shell(CG_biner) + " #{dir}/a"
