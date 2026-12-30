@@ -26086,7 +26086,7 @@ tak_aman fungsi a6_susun(penunjuk<angka8> k, angka64 dasar_data, angka64 dasar_b
 }
 
 // syscall x86-64 -> ARM64. Yang bukan angka dikerjakan rutin __a6_ bernama itu
-teks A6_PETA = "0:63 1:64 2:open 3:57 4:stat 5:fstat 6:lstat 7:poll 8:62 9:222 10:226 11:215 12:214 13:sigaction 14:135 16:29 17:67 18:68 19:65 20:66 21:access 22:pipe 24:124 25:216 26:227 27:232 28:233 32:23 33:dup2 35:101 36:102 38:103 39:172 40:71 41:198 42:203 43:accept 44:206 45:207 46:211 47:212 48:210 49:200 50:201 51:204 52:205 53:199 54:208 55:209 56:clone 57:fork 58:fork 59:221 60:93 61:260 62:129 63:160 72:25 73:32 74:82 75:83 76:45 77:46 79:17 80:49 81:50 82:rename 83:mkdir 84:rmdir 85:creat 86:link 87:unlink 88:symlink 89:readlink 90:chmod 91:52 92:chown 93:55 94:lchown 95:166 96:169 97:163 98:165 99:179 100:153 102:174 104:176 105:146 106:144 107:175 108:177 109:154 110:173 111:getpgrp 112:157 115:158 116:159 118:148 120:150 121:155 124:156 131:132 137:43 138:44 140:141 141:140 157:167 160:164 162:81 186:178 187:213 200:130 201:time 202:98 203:122 204:123 217:61 218:96 221:223 227:112 228:113 229:114 230:115 231:94 233:21 234:131 247:95 253:inotify 254:27 255:28 257:openat 258:34 259:33 260:54 261:80 262:fstatat 263:35 264:renameat 265:37 266:36 267:78 268:53 269:48 271:73 273:99 280:88 284:eventfd 285:47 288:242 290:19 291:20 292:24 293:59 294:26 295:69 296:70 299:243 302:261 306:267 307:269 309:168 316:276 317:277 318:278 319:279 322:281 326:285 332:291 334:293"
+teks A6_PETA = "0:63 1:64 2:open 3:57 4:stat 5:fstat 6:lstat 7:poll 8:62 9:222 10:226 11:215 12:214 13:sigaction 14:135 16:29 17:67 18:68 19:65 20:66 21:access 22:pipe 24:124 25:216 26:227 27:232 28:233 32:23 33:dup2 35:101 36:102 38:103 39:172 40:71 41:198 42:203 43:accept 44:206 45:207 46:211 47:212 48:210 49:200 50:201 51:204 52:205 53:199 54:208 55:209 56:clone 57:fork 58:fork 59:221 60:93 61:260 62:129 63:160 72:25 73:32 74:82 75:83 76:45 77:46 79:17 80:49 81:50 82:rename 83:mkdir 84:rmdir 85:creat 86:link 87:unlink 88:symlink 89:readlink 90:chmod 91:52 92:chown 93:55 94:lchown 95:166 96:169 97:163 98:165 99:179 100:153 102:174 104:176 105:146 106:144 107:175 108:177 109:154 110:173 111:getpgrp 112:157 115:158 116:159 118:148 120:150 121:155 124:156 125:90 127:136 128:137 130:133 131:132 137:43 138:44 140:141 141:140 143:121 145:120 157:167 160:164 162:81 186:178 187:213 191:8 192:9 193:10 194:11 195:12 196:13 200:130 201:time 202:98 203:122 204:123 217:61 218:96 221:223 222:107 223:110 224:108 225:109 226:111 227:112 228:113 229:114 230:115 231:94 233:21 234:131 247:95 253:inotify 254:27 255:28 257:openat 258:34 259:33 260:54 261:80 262:fstatat 263:35 264:renameat 265:37 266:36 267:78 268:53 269:48 270:72 271:73 273:99 275:76 280:88 281:22 283:85 284:eventfd 285:47 286:86 287:87 288:242 289:74 290:19 291:20 292:24 293:59 294:26 295:69 296:70 299:243 302:261 306:267 307:269 309:168 316:276 317:277 318:278 319:279 322:281 326:285 332:291 334:293"
 
 fungsi a6_nomor(n) {
     // nomor ARM64 untuk saringan seccomp, atau -1. Yang lewat rutin memakai nomor yang dipanggil rutinnya
@@ -28664,7 +28664,7 @@ fungsi asm_gagal() {
 
 // kotak pasir (loopc --kotak)
 // Program memasang saringan seccomp sendiri sebelum baris pertamanya jalan. Yang boleh hanya daftar
-// panggilan sistem yang dipakai runtime; sisanya gagal dengan EPERM. Saringan tidak bisa dilepas lagi,
+// panggilan sistem yang dipakai runtime (dan yang dibutuhkan perintah lain bila diizinkan); sisanya gagal. Saringan tidak bisa dilepas lagi,
 // juga oleh mentah { } atau asm, dan ikut ke proses anak tugas.
 teks  CG_kotak = ""
 angka CG_kotak_izin = 0      // 1 perintah, 2 berkas, 4 jaringan
@@ -28702,12 +28702,17 @@ fungsi cg_kotak_saringan(izin) {
         32, 33, 35, 39, 40, 56, 57, 58, 60, 61, 63, 72, 73, 74, 75, 78, 79, 80, 81, 89, 96, 97, 99, 102, 104, 107,
         108, 110, 131, 157, 158, 186, 201, 202, 204, 217, 218, 228, 229, 230, 231, 247, 262, 267, 269, 271, 273,
         284, 290, 292, 293, 302, 318, 332, 334, 435, 439]
-    jika bitAND(izin, 1) != 0 maka dasar = tambah(tambah(dasar, 59), 322) akhir
+    jika bitAND(izin, 1) != 0 maka
+        // execve, dan yang biasa dipakai program lain: grup proses, sinyal milik sendiri, timer, epoll, statfs,
+        // atribut berkas (baca), dan salin antar berkas terbuka. kill tetap ditolak: bisa kena proses di luar kotak
+        untuk p dalam [59, 322, 34, 36, 37, 38, 53, 95, 98, 100, 109, 111, 112, 115, 118, 120, 121, 124, 125, 127, 128, 130, 137, 138, 140, 143, 145,
+            191, 192, 193, 194, 195, 196, 203, 213, 221, 222, 223, 224, 225, 226, 232, 233, 270, 275, 281, 283, 286, 287, 289, 291, 309, 324, 326, 434, 436, 441] { dasar = tambah(dasar, p) }
+    akhir
     jika bitAND(izin, 4) != 0 maka
-        untuk j dalam [41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288, 299, 307] { dasar = tambah(dasar, j) }
+        untuk j dalam [41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 288, 299, 307] { jika cg_ud_ada(dasar, j) == 0 maka dasar = tambah(dasar, j) akhir }
     akhir
     jika bitAND(izin, 2) != 0 maka
-        untuk f dalam [2, 257, 437, 76, 77, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 132, 235, 258, 259, 260, 263, 264, 265, 266, 268, 280, 285, 316] { dasar = tambah(dasar, f) }
+        untuk f dalam [2, 257, 437, 76, 77, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 132, 235, 258, 259, 260, 263, 264, 265, 266, 268, 280, 285, 316] { jika cg_ud_ada(dasar, f) == 0 maka dasar = tambah(dasar, f) akhir }
     akhir
     // simbolik: ["ld", posisi], ["jeq"/"jset"/"jge", k, label benar, label salah], ["ret", k], ["label", nama]
     larik s = [["ld", 4], ["jeq", 3221225534, "", "mati"], ["ld", 0], ["jge", 1073741824, "mati", ""]]
@@ -28731,7 +28736,11 @@ fungsi cg_kotak_saringan(izin) {
         s = tambah(s, ["jeq", no_openat, "buka2", ""])
     akhir
     untuk n dalam dasar { s = tambah(s, ["jeq", n, "boleh", ""]) }
+    // panggilan yang lebih baru dari daftar ini dijawab ENOSYS, supaya libc memakai cara lamanya; sisanya EPERM
+    s = tambah(s, ["jge", 424, "baru", ""])
     s = tambah(s, ["ret", 327681])
+    s = tambah(s, ["label", "baru"])
+    s = tambah(s, ["ret", 327718])
     s = tambah(s, ["label", "buka1"])
     s = tambah(s, ["ld", 24])
     s = tambah(s, ["jset", 579, "tolak", "boleh"])
@@ -28741,7 +28750,8 @@ fungsi cg_kotak_saringan(izin) {
     // ioctl terminal saja; TIOCSTI (memasukkan ketikan ke terminal) tidak termasuk
     s = tambah(s, ["label", "ioctl"])
     s = tambah(s, ["ld", 24])
-    untuk c dalam [21505, 21506, 21507, 21508, 21523, 21531, 21537, 21585, 21584] { s = tambah(s, ["jeq", c, "boleh", ""]) }
+    // 21519 TIOCGPGRP hanya membaca grup terminal, dipakai shell
+    untuk c dalam [21505, 21506, 21507, 21508, 21519, 21523, 21531, 21537, 21585, 21584] { s = tambah(s, ["jeq", c, "boleh", ""]) }
     s = tambah(s, ["label", "tolak"])
     s = tambah(s, ["ret", 327681])
     s = tambah(s, ["label", "mati"])
