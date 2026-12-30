@@ -23807,8 +23807,9 @@ tak_aman fungsi rk_blok(angka64 mulai, angka64 m1, angka64 m2, angka64 makro) ->
         jika A6 == 1 dan kelas >= 60 maka kembali alamat(baris) akhir
         jika (kelas >= 20 dan kelas <= 31) atau kelas == 47 atau kelas == 48 maka
             jika bitAND(kode, 0x80000) != 0 maka
-                jika A6 == 1 maka kembali alamat(baris) akhir
                 kode -= 0x80000
+                // ARM64 punya padanan untuk geseran, dan untuk SSE2 bilangan bulat; sisanya ditolak di a6_bulat
+                jika A6 == 1 dan kelas != 48 dan (kelas != 22 atau bitAND(kode, 0xFF070000) != 0x66010000) maka kembali alamat(baris) akhir
             akhir
         akhir
         jika kelas >= 50 dan kelas < 60 maka
@@ -25381,6 +25382,67 @@ tak_aman fungsi a6_gabung_atas(angka64 kelas, angka64 kode, angka64 d) -> angka6
     kembali a6_w(0x6E080400 + 17 * 32 + d)
 }
 
+tak_aman fungsi a6_tiga(angka64 a1, angka64 a2, angka64 a3, angka64 d, angka64 m) -> angka64 {
+    // tiga instruksi: v17 = a1(d, m), v18 = a2(d, m), d = a3(v17, v18)
+    a6_w(a1 + m * 0x10000 + d * 32 + 17)
+    a6_w(a2 + m * 0x10000 + d * 32 + 18)
+    kembali a6_w(a3 + 18 * 0x10000 + 17 * 32 + d)
+}
+
+tak_aman fungsi a6_kemas(angka64 a1, angka64 d, angka64 m) -> angka64 {
+    // pack: d ke separuh bawah, m ke separuh atas
+    a6_w(a1 + d * 32 + 17)
+    a6_w(a1 + 0x40000000 + m * 32 + 17)
+    kembali a6_w(0x4EA01C00 + 17 * 0x10000 + 17 * 32 + d)
+}
+
+tak_aman fungsi a6_bulat(angka64 byte_, angka64 d, angka64 m) -> angka64 {
+    // SSE2 bilangan bulat (66 0F xx), d = d op m
+    angka64 nm = m * 0x10000 + d * 33
+    // punpckl, punpckh: zip1, zip2
+    jika byte_ >= 0x60 dan byte_ <= 0x62 maka kembali a6_w(0x4E003800 + (byte_ - 0x60) * 0x400000 + nm) akhir
+    jika byte_ >= 0x68 dan byte_ <= 0x6A maka kembali a6_w(0x4E007800 + (byte_ - 0x68) * 0x400000 + nm) akhir
+    jika byte_ >= 0x64 dan byte_ <= 0x66 maka kembali a6_w(0x4E203400 + (byte_ - 0x64) * 0x400000 + nm) akhir
+    // packsswb, packuswb, packssdw
+    jika byte_ == 0x63 maka kembali a6_kemas(0x0E214800, d, m) akhir
+    jika byte_ == 0x67 maka kembali a6_kemas(0x2E212800, d, m) akhir
+    jika byte_ == 0x6B maka kembali a6_kemas(0x0E614800, d, m) akhir
+    // pmullw, pmulhuw, pmulhw, pmaddwd
+    jika byte_ == 0xD5 maka kembali a6_w(0x4E609C00 + nm) akhir
+    jika byte_ == 0xE4 maka kembali a6_tiga(0x2E60C000, 0x6E60C000, 0x4E405800, d, m) akhir
+    jika byte_ == 0xE5 maka kembali a6_tiga(0x0E60C000, 0x4E60C000, 0x4E405800, d, m) akhir
+    jika byte_ == 0xF5 maka kembali a6_tiga(0x0E60C000, 0x4E60C000, 0x4EA0BC00, d, m) akhir
+    jika byte_ == 0xF4 maka
+        // pmuludq: kata genap dikumpulkan dulu
+        a6_w(0x4E801800 + d * 0x10000 + d * 32 + 17)
+        a6_w(0x4E801800 + m * 0x10000 + m * 32 + 18)
+        kembali a6_w(0x2EA0C000 + 18 * 0x10000 + 17 * 32 + d)
+    akhir
+    jika byte_ == 0xF6 maka
+        // psadbw
+        a6_w(0x6E207400 + m * 0x10000 + d * 32 + 17)
+        a6_w(0x6E202800 + 17 * 32 + 17)
+        a6_w(0x6E602800 + 17 * 32 + 17)
+        kembali a6_w(0x6EA02800 + 17 * 32 + d)
+    akhir
+    // jenuh, terkecil, terbesar, rata-rata
+    jika byte_ == 0xD8 atau byte_ == 0xD9 maka kembali a6_w(0x6E202C00 + (byte_ - 0xD8) * 0x400000 + nm) akhir
+    jika byte_ == 0xDC atau byte_ == 0xDD maka kembali a6_w(0x6E200C00 + (byte_ - 0xDC) * 0x400000 + nm) akhir
+    jika byte_ == 0xE8 atau byte_ == 0xE9 maka kembali a6_w(0x4E202C00 + (byte_ - 0xE8) * 0x400000 + nm) akhir
+    jika byte_ == 0xEC atau byte_ == 0xED maka kembali a6_w(0x4E200C00 + (byte_ - 0xEC) * 0x400000 + nm) akhir
+    jika byte_ == 0xDA maka kembali a6_w(0x6E206C00 + nm) akhir
+    jika byte_ == 0xDE maka kembali a6_w(0x6E206400 + nm) akhir
+    jika byte_ == 0xEA maka kembali a6_w(0x4E606C00 + nm) akhir
+    jika byte_ == 0xEE maka kembali a6_w(0x4E606400 + nm) akhir
+    jika byte_ == 0xE0 maka kembali a6_w(0x6E201400 + nm) akhir
+    jika byte_ == 0xE3 maka kembali a6_w(0x6E601400 + nm) akhir
+    // pandn: m dan bukan d
+    jika byte_ == 0xDF maka kembali a6_w(0x4E601C00 + d * 0x10000 + m * 32 + d) akhir
+    // psubb, psubw, psubd, psubq
+    jika byte_ >= 0xF8 dan byte_ <= 0xFB maka kembali a6_w(0x6E208400 + (byte_ - 0xF8) * 0x400000 + nm) akhir
+    kembali 0
+}
+
 tak_aman fungsi a6_aritmetika(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunjuk<angka64> b) -> angka64 {
     // kelas 20 (double), 21 (float), 22 (16 byte)
     jika a[0] != 1 atau a[3] != 1 maka kembali 0 akhir
@@ -25429,7 +25491,7 @@ tak_aman fungsi a6_aritmetika(angka64 kelas, angka64 kode, penunjuk<angka64> a, 
         jika byte_ == 0x15 atau byte_ == 0x6D maka kembali a6_w(0x4EC07800 + nm) akhir
         jika byte_ >= 0xFC maka kembali a6_w(0x4E208400 + (byte_ - 0xFC) * 0x400000 + nm) akhir
         jika byte_ == 0xD4 maka kembali a6_w(0x4EE08400 + nm) akhir
-        kembali 0
+        kembali a6_bulat(byte_, d, m)
     akhir
     angka64 t = 0x400000
     jika kelas == 21 maka t = 0 akhir
@@ -25570,8 +25632,14 @@ tak_aman fungsi a6_acak(angka64 kelas, angka64 kode, penunjuk<angka64> a, penunj
         akhir
         angka64 lebar = 64
         jika byte_ == 0x72 maka lebar = 32 akhir
-        jika g >= lebar maka kembali a6_w(0x6F00E400 + d) akhir
+        jika byte_ == 0x71 maka lebar = 16 akhir
         jika g == 0 maka kembali 1 akhir
+        jika nomor == 4 maka
+            // psraw, psrad: lebih dari lebarnya sama dengan mengulang bit tandanya
+            jika g >= lebar maka g = lebar - 1 akhir
+            kembali a6_w(0x4F000400 + (lebar * 2 - g) * 0x10000 + d * 33)
+        akhir
+        jika g >= lebar maka kembali a6_w(0x6F00E400 + d) akhir
         jika nomor == 2 maka kembali a6_w(0x6F000400 + (lebar * 2 - g) * 0x10000 + d * 33) akhir
         kembali a6_w(0x4F005400 + (lebar + g) * 0x10000 + d * 33)
     akhir

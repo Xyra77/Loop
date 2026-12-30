@@ -149,7 +149,7 @@ fungsi gambarBaca(jalur) {
     angka n = f[1]
     milik g = kosong
     jika n > 3 dan _gbByte(a, 0) == 255 dan _gbByte(a, 1) == 216 dan _gbByte(a, 2) == 255 maka
-        coba { g = _gbDekodeJpeg(a, n, jalur) } tangkap {
+        coba { g = _gbDekodeJpeg(a, n, jalur, 0) } tangkap {
             _tsBebasAlamat(a)
             lempar(e)
         }
@@ -2166,186 +2166,6 @@ tak_aman fungsi _jpgSiapZig() {
     kembali 0
 }
 
-// baca satu bit aliran entropi; stuffing FF00 dilewati, penanda lain menyetel st[3].
-// st = [posisi, byte, sisa bit, penanda, panjang berkas, 1 bila bit diminta sesudah data habis]
-tak_aman fungsi _jpgBit(angka64 st, angka64 a) -> angka64 {
-    penunjuk<angka64> s = st
-    jika s[2] == 0 maka
-        penunjuk<angka8> p = a
-        jika s[3] != 0 atau s[0] >= s[4] maka
-            s[5] = 1
-            kembali 0
-        akhir
-        angka64 b = p[s[0]]
-        s[0] = s[0] + 1
-        jika b == 255 maka
-            selama s[0] < s[4] dan p[s[0]] == 255 { s[0] = s[0] + 1 }
-            jika s[0] >= s[4] maka
-                s[5] = 1
-                kembali 0
-            akhir
-            angka64 b2 = p[s[0]]
-            jika b2 != 0 maka
-                s[3] = b2
-                s[5] = 1
-                kembali 0
-            akhir
-            s[0] = s[0] + 1
-        akhir
-        s[1] = b
-        s[2] = 8
-    akhir
-    s[2] = s[2] - 1
-    kembali bitAND(bitKanan(s[1], s[2]), 1)
-}
-
-tak_aman fungsi _jpgTerima(angka64 st, angka64 a, angka64 bit_) -> angka64 {
-    angka64 v = 0
-    angka64 i = 0
-    selama i < bit_ {
-        v = bitKiri(v, 1) + _jpgBit(st, a)
-        i += 1
-    }
-    // sign-extend: nilai < 2^(bit-1) itu negatif
-    jika bit_ > 0 dan v < bitKiri(1, bit_ - 1) maka v = v - bitKiri(1, bit_) + 1 akhir
-    kembali v
-}
-
-tak_aman fungsi _jpgHuff(angka64 st, angka64 a, angka64 tbl) -> angka64 {
-    penunjuk<mengambang64> T = tbl
-    angka64 kode = 0
-    angka64 l = 1
-    selama l <= 16 {
-        kode = bitKiri(kode, 1) + _jpgBit(st, a)
-        angka64 maxc = angka64(T[l])
-        jika maxc >= 0 dan kode <= maxc maka
-            angka64 idx = angka64(T[34 + l]) + kode - angka64(T[17 + l])
-            kembali angka64(T[51 + idx])
-        akhir
-        l += 1
-    }
-    kembali 0
-}
-
-// IDCT 8x8 AAN (butterfly float libjpeg), inline tanpa panggilan. skala = prescale A[r]*A[c]/8
-tak_aman fungsi _jpgIdct(angka64 blok, angka64 tmp, angka64 skala) {
-    penunjuk<mengambang64> b = blok
-    penunjuk<mengambang64> t = tmp
-    penunjuk<mengambang64> sc = skala
-    mengambang64 c0 = 0.0
-    mengambang64 c1 = 0.0
-    mengambang64 c2 = 0.0
-    mengambang64 c3 = 0.0
-    mengambang64 c4 = 0.0
-    mengambang64 c5 = 0.0
-    mengambang64 c6 = 0.0
-    mengambang64 c7 = 0.0
-    mengambang64 p10 = 0.0
-    mengambang64 p11 = 0.0
-    mengambang64 p12 = 0.0
-    mengambang64 p13 = 0.0
-    mengambang64 a0 = 0.0
-    mengambang64 a1 = 0.0
-    mengambang64 a2 = 0.0
-    mengambang64 a3 = 0.0
-    mengambang64 z5 = 0.0
-    mengambang64 z10 = 0.0
-    mengambang64 z11 = 0.0
-    mengambang64 z12 = 0.0
-    mengambang64 z13 = 0.0
-    mengambang64 o4 = 0.0
-    mengambang64 o5 = 0.0
-    mengambang64 o6 = 0.0
-    mengambang64 o7 = 0.0
-    angka64 i = 0
-    selama i < 64 {
-        b[i] = b[i] * sc[i]
-        i += 1
-    }
-    angka64 r = 0
-    selama r < 8 {
-        angka64 o = r * 8
-        c0 = b[o]
-        c1 = b[o + 1]
-        c2 = b[o + 2]
-        c3 = b[o + 3]
-        c4 = b[o + 4]
-        c5 = b[o + 5]
-        c6 = b[o + 6]
-        c7 = b[o + 7]
-        p10 = c0 + c4
-        p11 = c0 - c4
-        p13 = c2 + c6
-        p12 = (c2 - c6) * 1.4142135623730951 - p13
-        a0 = p10 + p13
-        a3 = p10 - p13
-        a1 = p11 + p12
-        a2 = p11 - p12
-        z13 = c5 + c3
-        z10 = c5 - c3
-        z11 = c1 + c7
-        z12 = c1 - c7
-        o7 = z11 + z13
-        p11 = (z11 - z13) * 1.4142135623730951
-        z5 = (z10 + z12) * 1.8477590650225735
-        o4 = 1.0823922002923941 * z12 - z5
-        o6 = (0.0 - 2.613125929752753) * z10 + z5
-        o6 = o6 - o7
-        o5 = p11 - o6
-        o4 = o4 + o5
-        t[o] = a0 + o7
-        t[o + 7] = a0 - o7
-        t[o + 1] = a1 + o6
-        t[o + 6] = a1 - o6
-        t[o + 2] = a2 + o5
-        t[o + 5] = a2 - o5
-        t[o + 4] = a3 + o4
-        t[o + 3] = a3 - o4
-        r += 1
-    }
-    angka64 cc = 0
-    selama cc < 8 {
-        c0 = t[cc]
-        c1 = t[cc + 8]
-        c2 = t[cc + 16]
-        c3 = t[cc + 24]
-        c4 = t[cc + 32]
-        c5 = t[cc + 40]
-        c6 = t[cc + 48]
-        c7 = t[cc + 56]
-        p10 = c0 + c4
-        p11 = c0 - c4
-        p13 = c2 + c6
-        p12 = (c2 - c6) * 1.4142135623730951 - p13
-        a0 = p10 + p13
-        a3 = p10 - p13
-        a1 = p11 + p12
-        a2 = p11 - p12
-        z13 = c5 + c3
-        z10 = c5 - c3
-        z11 = c1 + c7
-        z12 = c1 - c7
-        o7 = z11 + z13
-        p11 = (z11 - z13) * 1.4142135623730951
-        z5 = (z10 + z12) * 1.8477590650225735
-        o4 = 1.0823922002923941 * z12 - z5
-        o6 = (0.0 - 2.613125929752753) * z10 + z5
-        o6 = o6 - o7
-        o5 = p11 - o6
-        o4 = o4 + o5
-        b[cc] = a0 + o7
-        b[cc + 56] = a0 - o7
-        b[cc + 8] = a1 + o6
-        b[cc + 48] = a1 - o6
-        b[cc + 16] = a2 + o5
-        b[cc + 40] = a2 - o5
-        b[cc + 32] = a3 + o4
-        b[cc + 24] = a3 - o4
-        cc += 1
-    }
-    kembali 0
-}
-
 // isi tabel Huffman dari badan segmen DHT p[seg..ujung). Hasil 0 ok, -1 rusak
 tak_aman fungsi _jpgDht(angka64 a, angka64 seg, angka64 ujung, angka64 huff) -> angka64 {
     penunjuk<angka8> p = a
@@ -2523,7 +2343,953 @@ tak_aman fungsi _jpgHeader(angka64 a, angka64 n, angka64 info) {
     kembali 0 - 1
 }
 
-// decode scan ke bidang komponen lalu susun RGB ke out (alamat gambar). Hasil 0 ok, -1 datanya habis sebelum selesai
+// aliran entropi. st = [posisi, bit yang sudah dibaca (rata kanan), banyaknya bit, penanda, panjang data,
+// 1 bila data habis sebelum selesai, banyaknya bit nol tambahan sesudah data habis]
+
+tak_aman fungsi _jpgIsi(penunjuk<angka64> s, penunjuk<angka8> p) {
+    // tambah bit sampai paling sedikit 32, byte demi byte: FF00 menjadi FF, dan sesudah penanda diisi nol
+    angka64 pos = s[0]
+    angka64 buf = s[1]
+    angka64 nb = s[2]
+    angka64 akhir_ = s[4]
+    selama nb < 32 {
+        angka64 b = 0
+        jika s[3] == 0 dan pos < akhir_ maka
+            b = p[pos]
+            pos += 1
+            jika b == 255 maka
+                angka64 di_ = pos
+                selama di_ < akhir_ dan p[di_] == 255 { di_ += 1 }
+                jika di_ < akhir_ dan p[di_] == 0 maka
+                    pos = di_ + 1
+                selain
+                    // penanda, atau data habis: posisinya tetap di FF supaya bisa dicari lagi
+                    pos = pos - 1
+                    s[3] = 1
+                    s[6] = s[6] + 8
+                    b = 0
+                akhir
+            akhir
+        selain
+            s[3] = 1
+            s[6] = s[6] + 8
+        akhir
+        buf = buf * 256 + b
+        nb += 8
+    }
+    s[0] = pos
+    s[1] = buf
+    s[2] = nb
+    kembali 0
+}
+
+tak_aman fungsi _jpgCepat(angka64 huff, angka64 tabel) {
+    // tabel cepat dari hasil _jpgDht, 8 KB per tabel: 1024 isi untuk 10 bit berikutnya, lalu batas dan selisih
+    // kode menurut panjangnya (512 dan 536 dalam satuan 8 byte), lalu simbolnya (byte ke-4608).
+    // Isi: bit 0-5 bit yang dipakai, 8-11 lompatan, 12-15 ukuran, 16 nilainya sudah termasuk, 17-28 nilai + 1024
+    angka64 ti = 0
+    selama ti < 8 {
+        penunjuk<mengambang64> T = huff + ti * 307 * 8
+        angka64 dasar = tabel + ti * 8192
+        penunjuk<angka32> F = dasar
+        penunjuk<angka64> L = dasar
+        penunjuk<angka8> V = dasar + 4608
+        angka64 i = 0
+        selama i < 512 {
+            L[i] = 0
+            i += 1
+        }
+        i = 0
+        selama i < 256 {
+            V[i] = angka64(T[51 + i])
+            i += 1
+        }
+        angka64 batas = 0
+        angka64 l = 1
+        selama l <= 16 {
+            angka64 maks = angka64(T[l])
+            angka64 kode = angka64(T[17 + l])
+            angka64 selisih = angka64(T[34 + l]) - kode
+            L[536 + l] = selisih
+            jika maks >= 0 maka
+                batas = bitKiri(maks + 1, 16 - l)
+                jika l <= 10 maka
+                    selama kode <= maks {
+                        angka64 rs = V[selisih + kode]
+                        angka64 s = bitAND(rs, 15)
+                        angka64 sisa = 10 - l
+                        angka64 k = bitKiri(kode, sisa)
+                        angka64 ujung = k + bitKiri(1, sisa)
+                        angka64 polos = l + bitAND(rs, 240) * 16 + s * 4096
+                        selama k < ujung {
+                            angka64 e_ = polos
+                            jika s > 0 dan s <= sisa maka
+                                angka64 v = bitAND(bitKanan(k, sisa - s), bitKiri(1, s) - 1)
+                                jika v < bitKiri(1, s - 1) maka v = v - bitKiri(1, s) + 1 akhir
+                                e_ = polos + s + 65536 + (v + 1024) * 131072
+                            akhir
+                            F[k] = e_
+                            k += 1
+                        }
+                        kode += 1
+                    }
+                akhir
+            akhir
+            L[512 + l] = batas
+            l += 1
+        }
+        ti += 1
+    }
+    kembali 0
+}
+
+tak_aman fungsi _jpgBlok(penunjuk<angka64> s, angka64 a, penunjuk<angka64> t, penunjuk<angka64> pred, penunjuk<angka16> blok) -> angka64 {
+    // satu blok 8x8: koefisien yang sudah didequantisasi ke blok (yang sudah nol). t = [tabel DC, tabel AC,
+    // kuantisasi urutan zigzag, zigzag]. Hasil: nomor zigzag koefisien terakhir yang bukan nol
+    angka64 pos = s[0]
+    angka64 buf = s[1]
+    angka64 nb = s[2]
+    penunjuk<angka32> F = t[0]
+    penunjuk<angka64> q = t[2]
+    penunjuk<angka8> zig = t[3]
+    angka64 k = 0
+    angka64 terakhir = 0
+    selama k < 64 {
+        jika nb < 32 maka
+            angka64 w = 255
+            jika pos + 4 <= s[4] maka
+                penunjuk<angka32> p4 = a + pos
+                w = p4[0]
+            akhir
+            // ada byte FF di antara empat byte ini?
+            jika bitAND(bitAND(0xFFFFFFFF - w - 0x01010101, w), 0x80808080) == 0 maka
+                buf = buf * 4294967296 + bitAND(w, 255) * 16777216 + bitAND(w, 65280) * 256 + bitAND(bitKanan(w, 8), 65280) + bitKanan(w, 24)
+                nb += 32
+                pos += 4
+            selain
+                s[0] = pos
+                s[1] = buf
+                s[2] = nb
+                _jpgIsi(alamat(s), a)
+                pos = s[0]
+                buf = s[1]
+                nb = s[2]
+            akhir
+        akhir
+        angka64 e_ = F[bitAND(bitKanan(buf, nb - 10), 1023)]
+        jika bitAND(e_, 65536) != 0 maka
+            nb = nb - bitAND(e_, 63)
+            jika k == 0 maka
+                angka64 dc = pred[0] + bitKanan(e_, 17) - 1024
+                pred[0] = dc
+                blok[0] = dc * q[0]
+                F = t[1]
+                k = 1
+            selain
+                k += bitAND(bitKanan(e_, 8), 15)
+                jika k > 63 maka hentikan akhir
+                blok[zig[k]] = (bitKanan(e_, 17) - 1024) * q[k]
+                terakhir = k
+                k += 1
+            akhir
+            lewati
+        akhir
+        angka64 r = bitAND(bitKanan(e_, 8), 15)
+        angka64 u = bitAND(bitKanan(e_, 12), 15)
+        jika e_ != 0 maka
+            nb = nb - bitAND(e_, 63)
+        selain
+            // kode lebih panjang dari 10 bit
+            penunjuk<angka64> L = alamat(F)
+            angka64 p16 = bitAND(bitKanan(buf, nb - 16), 65535)
+            angka64 l = 11
+            selama l < 16 dan p16 >= L[512 + l] { l += 1 }
+            angka64 rs = 0
+            jika p16 < L[512 + l] maka
+                penunjuk<angka8> V = alamat(F) + 4608
+                rs = V[bitAND(bitKanan(p16, 16 - l) + L[536 + l], 255)]
+            akhir
+            r = bitKanan(rs, 4)
+            u = bitAND(rs, 15)
+            nb = nb - l
+        akhir
+        angka64 v = 0
+        jika u > 0 maka
+            nb = nb - u
+            v = bitAND(bitKanan(buf, nb), bitKiri(1, u) - 1)
+            jika v < bitKiri(1, u - 1) maka v = v - bitKiri(1, u) + 1 akhir
+        akhir
+        jika k == 0 maka
+            angka64 dc = pred[0] + v
+            pred[0] = dc
+            blok[0] = dc * q[0]
+            F = t[1]
+            k = 1
+            lewati
+        akhir
+        jika u == 0 maka
+            jika r != 15 maka hentikan akhir
+            k += 16
+            lewati
+        akhir
+        k += r
+        jika k > 63 maka hentikan akhir
+        blok[zig[k]] = v * q[k]
+        terakhir = k
+        k += 1
+    }
+    s[0] = pos
+    s[1] = buf
+    s[2] = nb
+    // bit nol tambahan sudah terpakai: datanya terpotong
+    jika s[6] > nb maka s[5] = 1 akhir
+    kembali terakhir
+}
+
+// tetapan SIMD: pasangan pengali IDCT (8), pembulatan (2), lalu untuk warna dan kroma. Selalu rata 16 byte
+angka _jpgTetap = 0
+
+tak_aman fungsi _jpgDua(penunjuk<angka64> t, angka64 v) {
+    t[0] = v
+    t[1] = v
+    kembali 0
+}
+
+tak_aman fungsi _jpgSiapTetap() {
+    jika _jpgTetap != 0 maka kembali 0 akhir
+    penunjuk<angka8> asal = alokasi(24 * 16 + 16)
+    penunjuk<angka64> t = bitAND(alamat(asal) + 15, 0 - 16)
+    // IDCT
+    _jpgDua(alamat(t) + 0, 0x25A1E6DC25A1E6DC)
+    _jpgDua(alamat(t) + 16, 0x192525A1192525A1)
+    _jpgDua(alamat(t) + 32, 0xE333ECC1E333ECC1)
+    _jpgDua(alamat(t) + 48, 0x133EE333133EE333)
+    _jpgDua(alamat(t) + 64, 0xADFDEFB0ADFDEFB0)
+    _jpgDua(alamat(t) + 80, 0x1051ADFD1051ADFD)
+    _jpgDua(alamat(t) + 96, 0x115129CF115129CF)
+    _jpgDua(alamat(t) + 112, 0xD6301151D6301151)
+    // pembulatan 11 dan 18 bit
+    _jpgDua(alamat(t) + 128, 0x40000000400)
+    _jpgDua(alamat(t) + 144, 0x2000000020000)
+    // tengah
+    _jpgDua(alamat(t) + 160, 0x8080808080808080)
+    // warna: 128, 0.402, -0.228, (-0.34414, 0.28586), setengah, 1
+    _jpgDua(alamat(t) + 176, 0x80008000800080)
+    _jpgDua(alamat(t) + 192, 0x66E966E966E966E9)
+    _jpgDua(alamat(t) + 208, 0xC5A2C5A2C5A2C5A2)
+    _jpgDua(alamat(t) + 224, 0x492EA7E6492EA7E6)
+    _jpgDua(alamat(t) + 240, 0x800000008000)
+    _jpgDua(alamat(t) + 256, 0x1000100010001)
+    // topeng RGB
+    _jpgDua(alamat(t) + 272, 0xFFFFFF)
+    _jpgDua(alamat(t) + 288, 0xFFFFFF000000)
+    // kroma: 2, 8, 7
+    _jpgDua(alamat(t) + 304, 0x2000200020002)
+    _jpgDua(alamat(t) + 320, 0x8000800080008)
+    _jpgDua(alamat(t) + 336, 0x7000700070007)
+    angka64 al = alamat(t)
+    _jpgTetap = al
+    kembali 0
+}
+
+tak_aman fungsi _jpgIdct(penunjuk<angka16> b, angka64 t, angka64 o, angka64 lebar, angka64 terakhir) {
+    // IDCT 8x8 dengan SSE2, langsung ke bidang o. Hitungannya sama dengan jidctint milik libjpeg.
+    // t: 96 byte untuk menyimpan xmm8 sampai xmm13
+    jika terakhir == 0 maka
+        // hanya DC: satu warna rata
+        angka64 v = b[0]
+        jika v > 32767 maka v = v - 65536 akhir
+        v = bitKanan(v * 4 + 16, 5) + 128
+        jika v < 0 maka v = 0 akhir
+        jika v > 255 maka v = 255 akhir
+        v = v * 0x0101010101010101
+        angka64 y = 0
+        selama y < 8 {
+            penunjuk<angka64> w = o
+            w[0] = v
+            o += lebar
+            y += 1
+        }
+        kembali 0
+    akhir
+    angka64 tetap = _jpgTetap
+    asm {
+        "mov rsi, #{b}"
+        "mov r8, #{t}"
+        "mov rdi, #{o}"
+        "mov rdx, #{lebar}"
+        "mov rcx, #{tetap}"
+        "movdqu [r8 + 0], xmm8"
+        "movdqu [r8 + 16], xmm9"
+        "movdqu [r8 + 32], xmm10"
+        "movdqu [r8 + 48], xmm11"
+        "movdqu [r8 + 64], xmm12"
+        "movdqu [r8 + 80], xmm13"
+        "movdqu xmm0, [rsi + 0]"
+        "movdqu xmm1, [rsi + 16]"
+        "movdqu xmm2, [rsi + 32]"
+        "movdqu xmm3, [rsi + 48]"
+        "movdqu xmm4, [rsi + 64]"
+        "movdqu xmm5, [rsi + 80]"
+        "movdqu xmm6, [rsi + 96]"
+        "movdqu xmm7, [rsi + 112]"
+        // kolom
+        "movdqa xmm8, xmm3"
+        "paddw xmm8, xmm7"
+        "movdqa xmm9, xmm1"
+        "paddw xmm9, xmm5"
+        "movdqa xmm10, xmm8"
+        "punpcklwd xmm10, xmm9"
+        "punpckhwd xmm8, xmm9"
+        "movdqa xmm9, xmm10"
+        "movdqa xmm11, xmm8"
+        "pmaddwd xmm10, [rcx]"
+        "pmaddwd xmm8, [rcx]"
+        "pmaddwd xmm9, [rcx + 16]"
+        "pmaddwd xmm11, [rcx + 16]"
+        "movdqa xmm12, xmm7"
+        "punpcklwd xmm12, xmm1"
+        "punpckhwd xmm7, xmm1"
+        "movdqa xmm13, xmm12"
+        "movdqa xmm1, xmm7"
+        "pmaddwd xmm12, [rcx + 32]"
+        "pmaddwd xmm7, [rcx + 32]"
+        "pmaddwd xmm13, [rcx + 48]"
+        "pmaddwd xmm1, [rcx + 48]"
+        "paddd xmm12, xmm10"
+        "paddd xmm7, xmm8"
+        "paddd xmm13, xmm9"
+        "paddd xmm1, xmm11"
+        "movdqa xmm14, xmm5"
+        "punpcklwd xmm14, xmm3"
+        "punpckhwd xmm5, xmm3"
+        "movdqa xmm15, xmm14"
+        "movdqa xmm3, xmm5"
+        "pmaddwd xmm14, [rcx + 64]"
+        "pmaddwd xmm5, [rcx + 64]"
+        "pmaddwd xmm15, [rcx + 80]"
+        "pmaddwd xmm3, [rcx + 80]"
+        "paddd xmm14, xmm9"
+        "paddd xmm5, xmm11"
+        "paddd xmm15, xmm10"
+        "paddd xmm3, xmm8"
+        "movdqa xmm8, xmm2"
+        "punpcklwd xmm8, xmm6"
+        "punpckhwd xmm2, xmm6"
+        "movdqa xmm9, xmm8"
+        "movdqa xmm6, xmm2"
+        "pmaddwd xmm8, [rcx + 96]"
+        "pmaddwd xmm2, [rcx + 96]"
+        "pmaddwd xmm9, [rcx + 112]"
+        "pmaddwd xmm6, [rcx + 112]"
+        "movdqa xmm10, xmm0"
+        "paddw xmm0, xmm4"
+        "psubw xmm10, xmm4"
+        "pxor xmm4, xmm4"
+        "punpcklwd xmm4, xmm0"
+        "psrad xmm4, 3"
+        "pxor xmm11, xmm11"
+        "punpckhwd xmm11, xmm0"
+        "psrad xmm11, 3"
+        "pxor xmm0, xmm0"
+        "punpcklwd xmm0, xmm10"
+        "psrad xmm0, 3"
+        "punpckhwd xmm10, xmm10"
+        "psrad xmm10, 16"
+        "pslld xmm10, 13"
+        "paddd xmm4, [rcx + 128]"
+        "paddd xmm11, [rcx + 128]"
+        "paddd xmm0, [rcx + 128]"
+        "paddd xmm10, [rcx + 128]"
+        "psubd xmm4, xmm8"
+        "paddd xmm8, xmm8"
+        "paddd xmm8, xmm4"
+        "psubd xmm11, xmm2"
+        "paddd xmm2, xmm2"
+        "paddd xmm2, xmm11"
+        "psubd xmm0, xmm9"
+        "paddd xmm9, xmm9"
+        "paddd xmm9, xmm0"
+        "psubd xmm10, xmm6"
+        "paddd xmm6, xmm6"
+        "paddd xmm6, xmm10"
+        "psubd xmm8, xmm13"
+        "paddd xmm13, xmm13"
+        "paddd xmm13, xmm8"
+        "psubd xmm2, xmm1"
+        "paddd xmm1, xmm1"
+        "paddd xmm1, xmm2"
+        "psrad xmm8, 11"
+        "psrad xmm2, 11"
+        "psrad xmm13, 11"
+        "psrad xmm1, 11"
+        "packssdw xmm13, xmm1"
+        "packssdw xmm8, xmm2"
+        "psubd xmm9, xmm15"
+        "paddd xmm15, xmm15"
+        "paddd xmm15, xmm9"
+        "psubd xmm6, xmm3"
+        "paddd xmm3, xmm3"
+        "paddd xmm3, xmm6"
+        "psrad xmm9, 11"
+        "psrad xmm6, 11"
+        "psrad xmm15, 11"
+        "psrad xmm3, 11"
+        "packssdw xmm15, xmm3"
+        "packssdw xmm9, xmm6"
+        "psubd xmm0, xmm14"
+        "paddd xmm14, xmm14"
+        "paddd xmm14, xmm0"
+        "psubd xmm10, xmm5"
+        "paddd xmm5, xmm5"
+        "paddd xmm5, xmm10"
+        "psrad xmm0, 11"
+        "psrad xmm10, 11"
+        "psrad xmm14, 11"
+        "psrad xmm5, 11"
+        "packssdw xmm14, xmm5"
+        "packssdw xmm0, xmm10"
+        "psubd xmm4, xmm12"
+        "paddd xmm12, xmm12"
+        "paddd xmm12, xmm4"
+        "psubd xmm11, xmm7"
+        "paddd xmm7, xmm7"
+        "paddd xmm7, xmm11"
+        "psrad xmm4, 11"
+        "psrad xmm11, 11"
+        "psrad xmm12, 11"
+        "psrad xmm7, 11"
+        "packssdw xmm12, xmm7"
+        "packssdw xmm4, xmm11"
+        // baris menjadi kolom
+        "movdqa xmm1, xmm13"
+        "punpcklwd xmm13, xmm15"
+        "punpckhwd xmm1, xmm15"
+        "movdqa xmm2, xmm14"
+        "punpcklwd xmm14, xmm12"
+        "punpckhwd xmm2, xmm12"
+        "movdqa xmm3, xmm4"
+        "punpcklwd xmm4, xmm0"
+        "punpckhwd xmm3, xmm0"
+        "movdqa xmm5, xmm9"
+        "punpcklwd xmm9, xmm8"
+        "punpckhwd xmm5, xmm8"
+        "movdqa xmm6, xmm13"
+        "punpckldq xmm13, xmm14"
+        "punpckhdq xmm6, xmm14"
+        "movdqa xmm7, xmm1"
+        "punpckldq xmm1, xmm2"
+        "punpckhdq xmm7, xmm2"
+        "movdqa xmm10, xmm4"
+        "punpckldq xmm4, xmm9"
+        "punpckhdq xmm10, xmm9"
+        "movdqa xmm11, xmm3"
+        "punpckldq xmm3, xmm5"
+        "punpckhdq xmm11, xmm5"
+        "movdqa xmm0, xmm13"
+        "punpcklqdq xmm0, xmm4"
+        "punpckhqdq xmm13, xmm4"
+        "movdqa xmm2, xmm6"
+        "punpcklqdq xmm2, xmm10"
+        "punpckhqdq xmm6, xmm10"
+        "movdqa xmm4, xmm1"
+        "punpcklqdq xmm4, xmm3"
+        "punpckhqdq xmm1, xmm3"
+        "movdqa xmm9, xmm7"
+        "punpcklqdq xmm9, xmm11"
+        "punpckhqdq xmm7, xmm11"
+        "movdqa xmm3, xmm6"
+        "movdqa xmm6, xmm9"
+        "movdqa xmm5, xmm1"
+        "movdqa xmm1, xmm13"
+        // baris
+        "movdqa xmm8, xmm3"
+        "paddw xmm8, xmm7"
+        "movdqa xmm9, xmm1"
+        "paddw xmm9, xmm5"
+        "movdqa xmm10, xmm8"
+        "punpcklwd xmm10, xmm9"
+        "punpckhwd xmm8, xmm9"
+        "movdqa xmm9, xmm10"
+        "movdqa xmm11, xmm8"
+        "pmaddwd xmm10, [rcx]"
+        "pmaddwd xmm8, [rcx]"
+        "pmaddwd xmm9, [rcx + 16]"
+        "pmaddwd xmm11, [rcx + 16]"
+        "movdqa xmm12, xmm7"
+        "punpcklwd xmm12, xmm1"
+        "punpckhwd xmm7, xmm1"
+        "movdqa xmm13, xmm12"
+        "movdqa xmm1, xmm7"
+        "pmaddwd xmm12, [rcx + 32]"
+        "pmaddwd xmm7, [rcx + 32]"
+        "pmaddwd xmm13, [rcx + 48]"
+        "pmaddwd xmm1, [rcx + 48]"
+        "paddd xmm12, xmm10"
+        "paddd xmm7, xmm8"
+        "paddd xmm13, xmm9"
+        "paddd xmm1, xmm11"
+        "movdqa xmm14, xmm5"
+        "punpcklwd xmm14, xmm3"
+        "punpckhwd xmm5, xmm3"
+        "movdqa xmm15, xmm14"
+        "movdqa xmm3, xmm5"
+        "pmaddwd xmm14, [rcx + 64]"
+        "pmaddwd xmm5, [rcx + 64]"
+        "pmaddwd xmm15, [rcx + 80]"
+        "pmaddwd xmm3, [rcx + 80]"
+        "paddd xmm14, xmm9"
+        "paddd xmm5, xmm11"
+        "paddd xmm15, xmm10"
+        "paddd xmm3, xmm8"
+        "movdqa xmm8, xmm2"
+        "punpcklwd xmm8, xmm6"
+        "punpckhwd xmm2, xmm6"
+        "movdqa xmm9, xmm8"
+        "movdqa xmm6, xmm2"
+        "pmaddwd xmm8, [rcx + 96]"
+        "pmaddwd xmm2, [rcx + 96]"
+        "pmaddwd xmm9, [rcx + 112]"
+        "pmaddwd xmm6, [rcx + 112]"
+        "movdqa xmm10, xmm0"
+        "paddw xmm0, xmm4"
+        "psubw xmm10, xmm4"
+        "pxor xmm4, xmm4"
+        "punpcklwd xmm4, xmm0"
+        "psrad xmm4, 3"
+        "pxor xmm11, xmm11"
+        "punpckhwd xmm11, xmm0"
+        "psrad xmm11, 3"
+        "pxor xmm0, xmm0"
+        "punpcklwd xmm0, xmm10"
+        "psrad xmm0, 3"
+        "punpckhwd xmm10, xmm10"
+        "psrad xmm10, 16"
+        "pslld xmm10, 13"
+        "paddd xmm4, [rcx + 144]"
+        "paddd xmm11, [rcx + 144]"
+        "paddd xmm0, [rcx + 144]"
+        "paddd xmm10, [rcx + 144]"
+        "psubd xmm4, xmm8"
+        "paddd xmm8, xmm8"
+        "paddd xmm8, xmm4"
+        "psubd xmm11, xmm2"
+        "paddd xmm2, xmm2"
+        "paddd xmm2, xmm11"
+        "psubd xmm0, xmm9"
+        "paddd xmm9, xmm9"
+        "paddd xmm9, xmm0"
+        "psubd xmm10, xmm6"
+        "paddd xmm6, xmm6"
+        "paddd xmm6, xmm10"
+        "psubd xmm8, xmm13"
+        "paddd xmm13, xmm13"
+        "paddd xmm13, xmm8"
+        "psubd xmm2, xmm1"
+        "paddd xmm1, xmm1"
+        "paddd xmm1, xmm2"
+        "psrad xmm8, 18"
+        "psrad xmm2, 18"
+        "psrad xmm13, 18"
+        "psrad xmm1, 18"
+        "packssdw xmm13, xmm1"
+        "packssdw xmm8, xmm2"
+        "psubd xmm9, xmm15"
+        "paddd xmm15, xmm15"
+        "paddd xmm15, xmm9"
+        "psubd xmm6, xmm3"
+        "paddd xmm3, xmm3"
+        "paddd xmm3, xmm6"
+        "psrad xmm9, 18"
+        "psrad xmm6, 18"
+        "psrad xmm15, 18"
+        "psrad xmm3, 18"
+        "packssdw xmm15, xmm3"
+        "packssdw xmm9, xmm6"
+        "psubd xmm0, xmm14"
+        "paddd xmm14, xmm14"
+        "paddd xmm14, xmm0"
+        "psubd xmm10, xmm5"
+        "paddd xmm5, xmm5"
+        "paddd xmm5, xmm10"
+        "psrad xmm0, 18"
+        "psrad xmm10, 18"
+        "psrad xmm14, 18"
+        "psrad xmm5, 18"
+        "packssdw xmm14, xmm5"
+        "packssdw xmm0, xmm10"
+        "psubd xmm4, xmm12"
+        "paddd xmm12, xmm12"
+        "paddd xmm12, xmm4"
+        "psubd xmm11, xmm7"
+        "paddd xmm7, xmm7"
+        "paddd xmm7, xmm11"
+        "psrad xmm4, 18"
+        "psrad xmm11, 18"
+        "psrad xmm12, 18"
+        "psrad xmm7, 18"
+        "packssdw xmm12, xmm7"
+        "packssdw xmm4, xmm11"
+        "movdqa xmm1, xmm13"
+        "punpcklwd xmm13, xmm15"
+        "punpckhwd xmm1, xmm15"
+        "movdqa xmm2, xmm14"
+        "punpcklwd xmm14, xmm12"
+        "punpckhwd xmm2, xmm12"
+        "movdqa xmm3, xmm4"
+        "punpcklwd xmm4, xmm0"
+        "punpckhwd xmm3, xmm0"
+        "movdqa xmm5, xmm9"
+        "punpcklwd xmm9, xmm8"
+        "punpckhwd xmm5, xmm8"
+        "movdqa xmm6, xmm13"
+        "punpckldq xmm13, xmm14"
+        "punpckhdq xmm6, xmm14"
+        "movdqa xmm7, xmm1"
+        "punpckldq xmm1, xmm2"
+        "punpckhdq xmm7, xmm2"
+        "movdqa xmm10, xmm4"
+        "punpckldq xmm4, xmm9"
+        "punpckhdq xmm10, xmm9"
+        "movdqa xmm11, xmm3"
+        "punpckldq xmm3, xmm5"
+        "punpckhdq xmm11, xmm5"
+        "movdqa xmm0, xmm13"
+        "punpcklqdq xmm0, xmm4"
+        "punpckhqdq xmm13, xmm4"
+        "movdqa xmm2, xmm6"
+        "punpcklqdq xmm2, xmm10"
+        "punpckhqdq xmm6, xmm10"
+        "movdqa xmm4, xmm1"
+        "punpcklqdq xmm4, xmm3"
+        "punpckhqdq xmm1, xmm3"
+        "movdqa xmm9, xmm7"
+        "punpcklqdq xmm9, xmm11"
+        "punpckhqdq xmm7, xmm11"
+        "movdqa xmm3, xmm6"
+        "movdqa xmm6, xmm9"
+        "movdqa xmm5, xmm1"
+        "movdqa xmm1, xmm13"
+        // 16 bit ke 8 bit dengan jepitan, lalu geser tengahnya ke 128
+        "packsswb xmm0, xmm1"
+        "packsswb xmm2, xmm3"
+        "packsswb xmm4, xmm5"
+        "packsswb xmm6, xmm7"
+        "movdqa xmm8, [rcx + 160]"
+        "paddb xmm0, xmm8"
+        "paddb xmm2, xmm8"
+        "paddb xmm4, xmm8"
+        "paddb xmm6, xmm8"
+        "movq [rdi], xmm0"
+        "add rdi, rdx"
+        "psrldq xmm0, 8"
+        "movq [rdi], xmm0"
+        "add rdi, rdx"
+        "movq [rdi], xmm2"
+        "add rdi, rdx"
+        "psrldq xmm2, 8"
+        "movq [rdi], xmm2"
+        "add rdi, rdx"
+        "movq [rdi], xmm4"
+        "add rdi, rdx"
+        "psrldq xmm4, 8"
+        "movq [rdi], xmm4"
+        "add rdi, rdx"
+        "movq [rdi], xmm6"
+        "add rdi, rdx"
+        "psrldq xmm6, 8"
+        "movq [rdi], xmm6"
+        "add rdi, rdx"
+        "movdqu xmm8, [r8 + 0]"
+        "movdqu xmm9, [r8 + 16]"
+        "movdqu xmm10, [r8 + 32]"
+        "movdqu xmm11, [r8 + 48]"
+        "movdqu xmm12, [r8 + 64]"
+        "movdqu xmm13, [r8 + 80]"
+    }
+    kembali 0
+}
+
+tak_aman fungsi _jpgJepit(angka64 v) -> angka64 {
+    jika v < 0 maka kembali 0 akhir
+    jika v > 255 maka kembali 255 akhir
+    kembali v
+}
+
+tak_aman fungsi _jpgLebar2(penunjuk<angka8> i0, penunjuk<angka8> o, angka64 w) {
+    // kroma satu baris menjadi dua kali lebar: 3/4 tetangga terdekat + 1/4 yang berikutnya, seperti libjpeg
+    jika w <= 2 maka
+        angka64 j = 0
+        selama j < w {
+            o[j * 2] = i0[j]
+            o[j * 2 + 1] = i0[j]
+            j += 1
+        }
+        kembali 0
+    akhir
+    // 8 sekaligus, sisanya satu-satu
+    angka64 tetap = _jpgTetap
+    angka64 x = 1
+    asm {
+        "mov rsi, #{i0}"
+        "mov rdi, #{o}"
+        "mov rdx, #{w}"
+        "mov rcx, #{tetap}"
+        "mov eax, 1"
+        "pxor xmm7, xmm7"
+        ".l2_ulang:"
+        "lea r8, [rax + 9]"
+        "cmp r8, rdx"
+        "jg .l2_selesai"
+        "movq xmm0, [rsi + rax]"
+        "movq xmm1, [rsi + rax - 1]"
+        "movq xmm2, [rsi + rax + 1]"
+        "punpcklbw xmm0, xmm7"
+        "punpcklbw xmm1, xmm7"
+        "punpcklbw xmm2, xmm7"
+        "movdqa xmm3, xmm0"
+        "paddw xmm3, xmm3"
+        "paddw xmm3, xmm0"
+        "paddw xmm1, xmm3"
+        "paddw xmm1, [rcx + 256]"
+        "psrlw xmm1, 2"
+        "paddw xmm2, xmm3"
+        "paddw xmm2, [rcx + 304]"
+        "psrlw xmm2, 2"
+        "psllw xmm2, 8"
+        "por xmm1, xmm2"
+        "movdqu [rdi + rax*2], xmm1"
+        "add rax, 8"
+        "jmp .l2_ulang"
+        ".l2_selesai:"
+        "mov #{x}, rax"
+    }
+    selama x < w {
+        angka64 kanan = i0[x]
+        jika x + 1 < w maka kanan = i0[x + 1] akhir
+        o[x * 2] = bitKanan(i0[x] * 3 + i0[x - 1] + 1, 2)
+        o[x * 2 + 1] = bitKanan(i0[x] * 3 + kanan + 2, 2)
+        x += 1
+    }
+    // ujungnya tetap
+    o[0] = i0[0]
+    o[1] = bitKanan(i0[0] * 3 + i0[1] + 2, 2)
+    o[w * 2 - 1] = i0[w - 1]
+    kembali 0
+}
+
+tak_aman fungsi _jpgLebar2Tinggi2(penunjuk<angka8> i0, penunjuk<angka8> i1, penunjuk<angka8> o, angka64 w) {
+    // sama, ditambah 3/4 baris terdekat (i0) + 1/4 baris di sebelahnya (i1)
+    jika w <= 2 maka
+        angka64 j = 0
+        selama j < w {
+            o[j * 2] = i0[j]
+            o[j * 2 + 1] = i0[j]
+            j += 1
+        }
+        kembali 0
+    akhir
+    angka64 tetap = _jpgTetap
+    angka64 x = 1
+    asm {
+        "mov rsi, #{i0}"
+        "mov r9, #{i1}"
+        "mov rdi, #{o}"
+        "mov rdx, #{w}"
+        "mov rcx, #{tetap}"
+        "mov eax, 1"
+        "pxor xmm7, xmm7"
+        ".l4_ulang:"
+        "lea r8, [rax + 9]"
+        "cmp r8, rdx"
+        "jg .l4_selesai"
+        "movq xmm0, [rsi + rax]"
+        "movq xmm5, [r9 + rax]"
+        "punpcklbw xmm0, xmm7"
+        "punpcklbw xmm5, xmm7"
+        "paddw xmm5, xmm0"
+        "paddw xmm0, xmm0"
+        "paddw xmm0, xmm5"
+        "movq xmm1, [rsi + rax - 1]"
+        "movq xmm5, [r9 + rax - 1]"
+        "punpcklbw xmm1, xmm7"
+        "punpcklbw xmm5, xmm7"
+        "paddw xmm5, xmm1"
+        "paddw xmm1, xmm1"
+        "paddw xmm1, xmm5"
+        "movq xmm2, [rsi + rax + 1]"
+        "movq xmm5, [r9 + rax + 1]"
+        "punpcklbw xmm2, xmm7"
+        "punpcklbw xmm5, xmm7"
+        "paddw xmm5, xmm2"
+        "paddw xmm2, xmm2"
+        "paddw xmm2, xmm5"
+        "movdqa xmm3, xmm0"
+        "paddw xmm3, xmm3"
+        "paddw xmm3, xmm0"
+        "paddw xmm1, xmm3"
+        "paddw xmm1, [rcx + 320]"
+        "psrlw xmm1, 4"
+        "paddw xmm2, xmm3"
+        "paddw xmm2, [rcx + 336]"
+        "psrlw xmm2, 4"
+        "psllw xmm2, 8"
+        "por xmm1, xmm2"
+        "movdqu [rdi + rax*2], xmm1"
+        "add rax, 8"
+        "jmp .l4_ulang"
+        ".l4_selesai:"
+        "mov #{x}, rax"
+    }
+    angka64 kiri = i0[0] * 3 + i1[0]
+    angka64 ini = i0[1] * 3 + i1[1]
+    o[0] = bitKanan(kiri * 4 + 8, 4)
+    o[1] = bitKanan(kiri * 3 + ini + 7, 4)
+    kiri = i0[x - 1] * 3 + i1[x - 1]
+    ini = i0[x] * 3 + i1[x]
+    selama x < w {
+        angka64 kanan = ini
+        jika x + 1 < w maka kanan = i0[x + 1] * 3 + i1[x + 1] akhir
+        angka64 tiga = ini * 3
+        o[x * 2] = bitKanan(tiga + kiri + 8, 4)
+        o[x * 2 + 1] = bitKanan(tiga + kanan + 7, 4)
+        kiri = ini
+        ini = kanan
+        x += 1
+    }
+    kembali 0
+}
+
+tak_aman fungsi _jpgWarna(penunjuk<angka8> y, penunjuk<angka8> cb, penunjuk<angka8> cr, penunjuk<angka8> o, angka64 n) {
+    // satu baris YCbCr ke RGB, hasilnya sama dengan libjpeg: 8 piksel sekaligus, sisanya satu-satu
+    angka64 tetap = _jpgTetap
+    angka64 x = 0
+    asm {
+        "mov rsi, #{y}"
+        "mov r9, #{cb}"
+        "mov r10, #{cr}"
+        "mov rdi, #{o}"
+        "mov rdx, #{n}"
+        "mov rcx, #{tetap}"
+        "xor eax, eax"
+        "pxor xmm7, xmm7"
+        ".w_ulang:"
+        // tulisan terakhir melewati 24 byte, jadi selalu disisakan paling sedikit satu piksel
+        "lea r8, [rax + 9]"
+        "cmp r8, rdx"
+        "jg .w_selesai"
+        "movq xmm0, [rsi + rax]"
+        "movq xmm1, [r9 + rax]"
+        "movq xmm2, [r10 + rax]"
+        "punpcklbw xmm0, xmm7"
+        "punpcklbw xmm1, xmm7"
+        "punpcklbw xmm2, xmm7"
+        "psubw xmm1, [rcx + 176]"
+        "psubw xmm2, [rcx + 176]"
+        // R = Y + Cr + 0.402 Cr
+        "movdqa xmm3, xmm2"
+        "paddw xmm3, xmm3"
+        "pmulhw xmm3, [rcx + 192]"
+        "paddw xmm3, [rcx + 256]"
+        "psraw xmm3, 1"
+        "paddw xmm3, xmm2"
+        "paddw xmm3, xmm0"
+        // B = Y + 2 Cb - 0.228 Cb
+        "movdqa xmm4, xmm1"
+        "paddw xmm4, xmm4"
+        "pmulhw xmm4, [rcx + 208]"
+        "paddw xmm4, [rcx + 256]"
+        "psraw xmm4, 1"
+        "paddw xmm4, xmm1"
+        "paddw xmm4, xmm1"
+        "paddw xmm4, xmm0"
+        // G = Y - 0.34414 Cb + 0.28586 Cr - Cr
+        "movdqa xmm5, xmm1"
+        "punpcklwd xmm5, xmm2"
+        "punpckhwd xmm1, xmm2"
+        "pmaddwd xmm5, [rcx + 224]"
+        "pmaddwd xmm1, [rcx + 224]"
+        "paddd xmm5, [rcx + 240]"
+        "paddd xmm1, [rcx + 240]"
+        "psrad xmm5, 16"
+        "psrad xmm1, 16"
+        "packssdw xmm5, xmm1"
+        "psubw xmm5, xmm2"
+        "paddw xmm5, xmm0"
+        "packuswb xmm3, xmm3"
+        "packuswb xmm5, xmm5"
+        "packuswb xmm4, xmm4"
+        // R G B 0 per piksel, lalu dirapatkan menjadi 6 byte per dua piksel
+        "punpcklbw xmm3, xmm5"
+        "punpcklbw xmm4, xmm7"
+        "movdqa xmm5, xmm3"
+        "punpcklwd xmm3, xmm4"
+        "punpckhwd xmm5, xmm4"
+        "movdqa xmm4, xmm3"
+        "pand xmm4, [rcx + 272]"
+        "psrlq xmm3, 8"
+        "pand xmm3, [rcx + 288]"
+        "por xmm3, xmm4"
+        "movdqa xmm4, xmm5"
+        "pand xmm4, [rcx + 272]"
+        "psrlq xmm5, 8"
+        "pand xmm5, [rcx + 288]"
+        "por xmm5, xmm4"
+        "movq [rdi], xmm3"
+        "psrldq xmm3, 8"
+        "movq [rdi + 6], xmm3"
+        "movq [rdi + 12], xmm5"
+        "psrldq xmm5, 8"
+        "movq [rdi + 18], xmm5"
+        "add rdi, 24"
+        "add rax, 8"
+        "jmp .w_ulang"
+        ".w_selesai:"
+        "mov #{x}, rax"
+    }
+    o = o + x * 3
+    selama x < n {
+        angka64 yy = y[x] * 65536 + 32768
+        angka64 b = cb[x] - 128
+        angka64 r = cr[x] - 128
+        angka64 m = bitKanan(yy + r * 91881, 16)
+        angka64 h = bitKanan(yy - b * 22554 - r * 46802, 16)
+        angka64 u = bitKanan(yy + b * 116130, 16)
+        jika bitAND(bitOR(bitOR(m, h), u), 0 - 256) != 0 maka
+            m = _jpgJepit(m)
+            h = _jpgJepit(h)
+            u = _jpgJepit(u)
+        akhir
+        o[0] = m
+        o[1] = h
+        o[2] = u
+        o = o + 3
+        x += 1
+    }
+    kembali 0
+}
+
+tak_aman fungsi _jpgBarisKroma(penunjuk<mengambang64> cp, angka64 rh, angka64 rv, angka64 y, angka64 ukuran, angka64 sementara) -> angka64 {
+    // baris ke-y sebuah komponen kroma dalam resolusi penuh: alamat bidangnya sendiri, atau sementara.
+    // rh dan rv: 1 atau 2 kali lebih kecil dari gambar; ukuran: lebar * 65536 + tinggi komponennya yang sungguhan
+    angka64 bidang = angka64(cp[6])
+    angka64 lebar = angka64(cp[7])
+    angka64 w = bitKanan(ukuran, 16)
+    jika rh == 1 maka kembali bidang + y * lebar akhir
+    jika rv == 1 maka
+        _jpgLebar2(bidang + y * lebar, sementara, w)
+        kembali sementara
+    akhir
+    angka64 y0 = y / 2
+    angka64 y1 = y0 + 1
+    jika bitAND(y, 1) == 0 maka y1 = y0 - 1 akhir
+    jika y1 < 0 maka y1 = 0 akhir
+    jika y1 >= bitAND(ukuran, 65535) maka y1 = y0 akhir
+    _jpgLebar2Tinggi2(bidang + y0 * lebar, bidang + y1 * lebar, sementara, w)
+    kembali sementara
+}
+
+// decode scan ke bidang komponen lalu susun ke out (alamat gambar). Hasil 0 ok, -1 datanya habis sebelum selesai
 tak_aman fungsi _jpgDekode(angka64 info, angka64 out) -> angka64 {
     penunjuk<mengambang64> inf = info
     angka64 lebar = angka64(inf[0])
@@ -2532,122 +3298,121 @@ tak_aman fungsi _jpgDekode(angka64 info, angka64 out) -> angka64 {
     angka64 restart = angka64(inf[3])
     angka64 hmax = angka64(inf[4])
     angka64 vmax = angka64(inf[5])
-    penunjuk<mengambang64> q = angka64(inf[6])
-    angka64 huff = angka64(inf[7])
+    penunjuk<mengambang64> qf = angka64(inf[6])
     penunjuk<mengambang64> cp = angka64(inf[8])
-    angka64 cosT = angka64(inf[9])
-    angka64 zgAlamat = _jpgZig
-    penunjuk<angka64> zig = zgAlamat
+    // 1: hanya terangnya (Y) yang diminta, jadi kroma dibaca tanpa disusun
+    angka64 abu = angka64(inf[15])
     angka64 a = angka64(inf[11])
-    angka64 mcuW = 8 * hmax
-    angka64 mcuH = 8 * vmax
-    angka64 mcusX = (lebar + mcuW - 1) / mcuW
-    angka64 mcusY = (tinggi + mcuH - 1) / mcuH
-    // alokasi bidang per komponen
+    angka64 mcusX = (lebar + 8 * hmax - 1) / (8 * hmax)
+    angka64 mcusY = (tinggi + 8 * vmax - 1) / (8 * vmax)
     angka64 c = 0
     selama c < nc {
-        angka64 ph = angka64(cp[c * 9 + 1])
-        angka64 pv = angka64(cp[c * 9 + 2])
-        angka64 pw = mcusX * ph * 8
-        angka64 phh = mcusY * pv * 8
+        angka64 pw = mcusX * angka64(cp[c * 9 + 1]) * 8
+        angka64 phh = mcusY * angka64(cp[c * 9 + 2]) * 8
         penunjuk<angka8> plane = alokasi(pw * phh + 8)
         cp[c * 9 + 6] = mengambang64(alamat(plane))
         cp[c * 9 + 7] = mengambang64(pw)
         cp[c * 9 + 8] = mengambang64(phh)
         c += 1
     }
-    penunjuk<angka64> st = alokasi(48)
+    // ruang kerja: tabel cepat, kuantisasi dan zigzag dalam bilangan bulat, dan satu blok
+    penunjuk<angka8> kerja = alokasi(8 * 8192 + 4 * 512 + 64)
+    angka64 tabel = alamat(kerja)
+    _jpgCepat(angka64(inf[7]), tabel)
+    penunjuk<angka64> q = tabel + 65536
+    penunjuk<angka8> zig = tabel + 65536 + 2048
+    angka64 zgAlamat = _jpgZig
+    penunjuk<angka64> zg = zgAlamat
+    angka64 k = 0
+    selama k < 64 {
+        zig[k] = zg[k]
+        c = 0
+        selama c < 4 {
+            q[c * 64 + k] = angka64(qf[c * 64 + zg[k]])
+            c += 1
+        }
+        k += 1
+    }
+    penunjuk<angka64> st = alokasi(56)
     st[0] = angka64(inf[13])
     st[1] = 0
     st[2] = 0
     st[3] = 0
     st[4] = angka64(inf[12]) - a
     st[5] = 0
-    penunjuk<mengambang64> pred = alokasi(32)
-    angka64 pi = 0
-    selama pi < 4 { pred[pi] = 0.0 pi += 1 }
-    penunjuk<mengambang64> blok = alokasi(64 * 8)
-    penunjuk<mengambang64> tmp = alokasi(64 * 8)
+    st[6] = 0
+    penunjuk<angka64> pred = alokasi(32)
+    penunjuk<angka64> tb = alokasi(32)
+    tb[3] = alamat(zig)
+    pred[0] = 0
+    pred[1] = 0
+    pred[2] = 0
+    penunjuk<angka16> blok = alokasi(64 * 2)
+    penunjuk<angka64> blok8 = alamat(blok)
+    penunjuk<angka8> tmp = alokasi(96)
+    _jpgSiapTetap()
+    k = 0
+    selama k < 16 {
+        blok8[k] = 0
+        k += 1
+    }
     angka64 sisaRst = restart
     angka64 my = 0
     selama my < mcusY dan st[5] == 0 {
         angka64 mx = 0
         selama mx < mcusX dan st[5] == 0 {
-            // sinkron ulang restart
             jika restart > 0 dan sisaRst == 0 maka
-                st[2] = 0
-                penunjuk<angka8> pp = a
                 // cari FF Dn berikutnya
-                selama st[0] + 1 < st[4] dan (pp[st[0]] != 255 atau pp[st[0] + 1] == 0 atau pp[st[0] + 1] == 255) { st[0] = st[0] + 1 }
-                jika st[0] + 1 >= st[4] maka st[5] = 1 selain
-                    jika pp[st[0] + 1] < 208 atau pp[st[0] + 1] > 215 maka st[5] = 1 akhir
+                penunjuk<angka8> pp = a
+                angka64 rp = st[0]
+                selama rp + 1 < st[4] dan (pp[rp] != 255 atau pp[rp + 1] == 0 atau pp[rp + 1] == 255) { rp += 1 }
+                jika rp + 1 >= st[4] maka st[5] = 1 selain
+                    jika pp[rp + 1] < 208 atau pp[rp + 1] > 215 maka st[5] = 1 akhir
                 akhir
-                st[0] = st[0] + 2
+                st[0] = rp + 2
+                st[1] = 0
+                st[2] = 0
                 st[3] = 0
-                pred[0] = 0.0 pred[1] = 0.0 pred[2] = 0.0 pred[3] = 0.0
+                st[6] = 0
+                pred[0] = 0
+                pred[1] = 0
+                pred[2] = 0
                 sisaRst = restart
             akhir
             angka64 ci = 0
             selama ci < nc {
-                angka64 ch = angka64(cp[ci * 9 + 1])
-                angka64 cv = angka64(cp[ci * 9 + 2])
-                angka64 qt = angka64(cp[ci * 9 + 3])
-                angka64 dct = huff + angka64(cp[ci * 9 + 4]) * 307 * 8
-                angka64 act = huff + angka64(cp[ci * 9 + 5]) * 307 * 8
-                angka64 pw = angka64(cp[ci * 9 + 7])
-                angka64 base = angka64(cp[ci * 9 + 6])
-                angka64 by = 0
-                selama by < cv {
-                    angka64 bx = 0
-                    selama bx < ch {
-                        // kosongkan blok
-                        angka64 z = 0
-                        selama z < 64 { blok[z] = 0.0 z += 1 }
-                        // DC
-                        angka64 t = bitAND(_jpgHuff(alamat(st), a, dct), 15)
-                        mengambang64 diff = 0.0
-                        jika t > 0 maka diff = mengambang64(_jpgTerima(alamat(st), a, t)) akhir
-                        pred[ci] = pred[ci] + diff
-                        blok[0] = pred[ci] * q[qt * 64]
-                        // AC
-                        angka64 k = 1
-                        selama k < 64 {
-                            angka64 rs = _jpgHuff(alamat(st), a, act)
-                            angka64 r = bitKanan(rs, 4)
-                            angka64 s = bitAND(rs, 15)
-                            jika s == 0 maka
-                                jika r == 15 maka k += 16 selain k = 64 akhir
-                            selain
-                                k += r
-                                jika k < 64 maka
-                                    angka64 nat = zig[k]
-                                    blok[nat] = mengambang64(_jpgTerima(alamat(st), a, s)) * q[qt * 64 + nat]
-                                    k += 1
-                                akhir
-                            akhir
+                penunjuk<mengambang64> ck = alamat(cp) + ci * 72
+                angka64 ch = angka64(ck[1])
+                angka64 cv = angka64(ck[2])
+                tb[0] = tabel + angka64(ck[4]) * 8192
+                tb[1] = tabel + angka64(ck[5]) * 8192
+                tb[2] = alamat(q) + angka64(ck[3]) * 512
+                angka64 pw = angka64(ck[7])
+                angka64 ke = angka64(ck[6]) + my * cv * 8 * pw + mx * ch * 8
+                angka64 bi = 0
+                angka64 nb = ch * cv
+                angka64 bx = 0
+                selama bi < nb {
+                    angka64 terakhir = _jpgBlok(st, a, tb, alamat(pred) + ci * 8, blok)
+                    jika ci == 0 atau abu == 0 maka _jpgIdct(blok, alamat(tmp), ke + bx * 8, pw, terakhir) akhir
+                    jika terakhir == 0 maka
+                        blok8[0] = 0
+                    selain
+                        k = 0
+                        selama k < 16 {
+                            blok8[k] = 0
+                            blok8[k + 1] = 0
+                            blok8[k + 2] = 0
+                            blok8[k + 3] = 0
+                            k += 4
                         }
-                        _jpgIdct(alamat(blok), alamat(tmp), cosT)
-                        // tulis ke bidang
-                        angka64 px0 = (mx * ch + bx) * 8
-                        angka64 py0 = (my * cv + by) * 8
-                        penunjuk<angka8> plane = base
-                        angka64 yy = 0
-                        selama yy < 8 {
-                            angka64 xx = 0
-                            selama xx < 8 {
-                                mengambang64 vv = blok[yy * 8 + xx] + 128.0
-                                angka64 iv = 0
-                                jika vv >= 255.0 maka iv = 255
-                                selain jika vv > 0.0 maka iv = angka64(vv + 0.5) akhir
-                                akhir
-                                plane[(py0 + yy) * pw + px0 + xx] = iv
-                                xx += 1
-                            }
-                            yy += 1
-                        }
-                        bx += 1
-                    }
-                    by += 1
+                    akhir
+                    bx += 1
+                    jika bx == ch maka
+                        bx = 0
+                        ke += pw * 8
+                    akhir
+                    bi += 1
                 }
                 ci += 1
             }
@@ -2656,108 +3421,161 @@ tak_aman fungsi _jpgDekode(angka64 info, angka64 out) -> angka64 {
         }
         my += 1
     }
-    // susun keluaran
-    penunjuk<angka8> o = out
-    jika st[5] != 0 maka
-        // terpotong: jangan susun gambar setengah jadi
-    selain jika nc == 1 maka
-        penunjuk<angka8> pl = angka64(cp[6])
-        angka64 gpw = angka64(cp[7])
-        angka64 gy = 0
-        selama gy < tinggi {
-            angka64 gx = 0
-            selama gx < lebar {
-                o[gy * lebar + gx] = pl[gy * gpw + gx]
-                gx += 1
-            }
-            gy += 1
-        }
-    selain
-        // kroma bilinear dengan setup vertikal per baris. Y hampir selalu resolusi penuh; kalau berkasnya
-        // memberi Y faktor lebih kecil dari kroma, Y diambil dari tetangga terdekat supaya tidak keluar bidang
-        angka64 yh = angka64(cp[1])
-        angka64 yv = angka64(cp[2])
-        penunjuk<angka8> yP = angka64(cp[6])
-        angka64 yPw = angka64(cp[7])
-        penunjuk<angka8> bP = angka64(cp[9 + 6])
-        angka64 bPw = angka64(cp[9 + 7])
-        angka64 bPh = angka64(cp[9 + 8])
-        penunjuk<angka8> rP = angka64(cp[18 + 6])
-        angka64 rPw = angka64(cp[18 + 7])
-        angka64 rPh = angka64(cp[18 + 8])
-        mengambang64 bRh = cp[9 + 1] / mengambang64(hmax)
-        mengambang64 bRv = cp[9 + 2] / mengambang64(vmax)
-        mengambang64 rRh = cp[18 + 1] / mengambang64(hmax)
-        mengambang64 rRv = cp[18 + 2] / mengambang64(vmax)
-        angka64 y = 0
-        selama y < tinggi {
-            mengambang64 bsy = (mengambang64(y) + 0.5) * bRv - 0.5
-            jika bsy < 0.0 maka bsy = 0.0 akhir
-            angka64 by0 = angka64(bsy)
-            angka64 by1 = by0 + 1
-            jika by1 >= bPh maka by1 = bPh - 1 akhir
-            jika by0 >= bPh maka by0 = bPh - 1 akhir
-            mengambang64 bwy = bsy - mengambang64(by0)
-            angka64 bRow0 = by0 * bPw
-            angka64 bRow1 = by1 * bPw
-            mengambang64 rsy = (mengambang64(y) + 0.5) * rRv - 0.5
-            jika rsy < 0.0 maka rsy = 0.0 akhir
-            angka64 ry0 = angka64(rsy)
-            angka64 ry1 = ry0 + 1
-            jika ry1 >= rPh maka ry1 = rPh - 1 akhir
-            jika ry0 >= rPh maka ry0 = rPh - 1 akhir
-            mengambang64 rwy = rsy - mengambang64(ry0)
-            angka64 rRow0 = ry0 * rPw
-            angka64 rRow1 = ry1 * rPw
-            angka64 yRow = (y * yv / vmax) * yPw
-            angka64 oRow = (y * lebar) * 3
-            angka64 x = 0
-            selama x < lebar {
-                angka64 yx = x
-                jika yh != hmax maka yx = x * yh / hmax akhir
-                mengambang64 YY = mengambang64(yP[yRow + yx])
-                mengambang64 bsx = (mengambang64(x) + 0.5) * bRh - 0.5
-                jika bsx < 0.0 maka bsx = 0.0 akhir
-                angka64 bx0 = angka64(bsx)
-                angka64 bx1 = bx0 + 1
-                jika bx1 >= bPw maka bx1 = bPw - 1 akhir
-                jika bx0 >= bPw maka bx0 = bPw - 1 akhir
-                mengambang64 bwx = bsx - mengambang64(bx0)
-                mengambang64 cb = (mengambang64(bP[bRow0 + bx0]) * (1.0 - bwx) + mengambang64(bP[bRow0 + bx1]) * bwx) * (1.0 - bwy) + (mengambang64(bP[bRow1 + bx0]) * (1.0 - bwx) + mengambang64(bP[bRow1 + bx1]) * bwx) * bwy - 128.0
-                mengambang64 rsx = (mengambang64(x) + 0.5) * rRh - 0.5
-                jika rsx < 0.0 maka rsx = 0.0 akhir
-                angka64 rx0 = angka64(rsx)
-                angka64 rx1 = rx0 + 1
-                jika rx1 >= rPw maka rx1 = rPw - 1 akhir
-                jika rx0 >= rPw maka rx0 = rPw - 1 akhir
-                mengambang64 rwx = rsx - mengambang64(rx0)
-                mengambang64 cr = (mengambang64(rP[rRow0 + rx0]) * (1.0 - rwx) + mengambang64(rP[rRow0 + rx1]) * rwx) * (1.0 - rwy) + (mengambang64(rP[rRow1 + rx0]) * (1.0 - rwx) + mengambang64(rP[rRow1 + rx1]) * rwx) * rwy - 128.0
-                mengambang64 rf = YY + 1.402 * cr
-                mengambang64 gf = YY - 0.344136 * cb - 0.714136 * cr
-                mengambang64 bf = YY + 1.772 * cb
-                angka64 oi = oRow + x * 3
-                jika rf >= 255.0 maka o[oi] = 255 selain jika rf <= 0.0 maka o[oi] = 0 selain o[oi] = angka64(rf + 0.5) akhir akhir
-                jika gf >= 255.0 maka o[oi + 1] = 255 selain jika gf <= 0.0 maka o[oi + 1] = 0 selain o[oi + 1] = angka64(gf + 0.5) akhir akhir
-                jika bf >= 255.0 maka o[oi + 2] = 255 selain jika bf <= 0.0 maka o[oi + 2] = 0 selain o[oi + 2] = angka64(bf + 0.5) akhir akhir
-                x += 1
-            }
-            y += 1
-        }
-    akhir
-    akhir
-    // bebaskan bidang
+    angka64 habis = st[5]
+    jika habis == 0 maka _jpgSusun(info, out) akhir
     c = 0
     selama c < nc {
         penunjuk<angka8> pl = angka64(cp[c * 9 + 6])
         bebas(pl)
         c += 1
     }
-    angka64 habis = st[5]
+    bebas(kerja)
     bebas(st)
     bebas(pred)
+    bebas(tb)
     bebas(blok)
     bebas(tmp)
     kembali 0 - habis
+}
+
+tak_aman fungsi _jpgSusun(angka64 info, angka64 out) {
+    // bidang komponen menjadi gambar. Tidak dipanggil bila datanya terpotong
+    penunjuk<mengambang64> inf = info
+    angka64 lebar = angka64(inf[0])
+    angka64 tinggi = angka64(inf[1])
+    angka64 hmax = angka64(inf[4])
+    angka64 vmax = angka64(inf[5])
+    penunjuk<mengambang64> cp = angka64(inf[8])
+    angka64 yP = angka64(cp[6])
+    angka64 yPw = angka64(cp[7])
+    angka64 yh = angka64(cp[1])
+    angka64 yv = angka64(cp[2])
+    angka64 y = 0
+    angka64 penuh = 0
+    jika yh == hmax dan yv == vmax maka penuh = 1 akhir
+    jika angka64(inf[2]) == 1 atau angka64(inf[15]) == 1 maka
+        penunjuk<angka8> o = out
+        selama y < tinggi {
+            penunjuk<angka8> brs = yP + (y * yv / vmax) * yPw
+            angka64 x = 0
+            jika penuh == 1 maka
+                selama x < lebar {
+                    o[x] = brs[x]
+                    x += 1
+                }
+            selain
+                selama x < lebar {
+                    o[x] = brs[x * yh / hmax]
+                    x += 1
+                }
+            akhir
+            o = o + lebar
+            y += 1
+        }
+        kembali 0
+    akhir
+    angka64 ch = angka64(cp[10])
+    angka64 cv = angka64(cp[11])
+    angka64 rh = hmax / ch
+    angka64 rv = vmax / cv
+    // 4:4:4, 4:2:2, dan 4:2:0 lewat jalur bilangan bulat; susunan lain, yang hampir tidak pernah ada, lewat jalur umum
+    jika penuh == 0 atau cp[19] != cp[10] atau cp[20] != cp[11] atau rh * ch != hmax atau rv * cv != vmax atau rh > 2 atau rv > rh maka
+        kembali _jpgSusunUmum(info, out)
+    akhir
+    angka64 ukuran = ((lebar * ch + hmax - 1) / hmax) * 65536 + (tinggi * cv + vmax - 1) / vmax
+    penunjuk<angka8> sem = alokasi(lebar * 2 + 64)
+    angka64 s1 = alamat(sem)
+    angka64 s2 = s1 + lebar + 32
+    selama y < tinggi {
+        angka64 cb = _jpgBarisKroma(alamat(cp) + 72, rh, rv, y, ukuran, s1)
+        angka64 cr = _jpgBarisKroma(alamat(cp) + 144, rh, rv, y, ukuran, s2)
+        _jpgWarna(yP + y * yPw, cb, cr, out + y * lebar * 3, lebar)
+        y += 1
+    }
+    bebas(sem)
+    kembali 0
+}
+
+tak_aman fungsi _jpgSusunUmum(angka64 info, angka64 out) {
+    // susunan kroma yang tidak biasa: bilinear pecahan, lambat tapi menerima faktor apa pun
+    penunjuk<mengambang64> inf = info
+    angka64 lebar = angka64(inf[0])
+    angka64 tinggi = angka64(inf[1])
+    angka64 hmax = angka64(inf[4])
+    angka64 vmax = angka64(inf[5])
+    penunjuk<mengambang64> cp = angka64(inf[8])
+    penunjuk<angka8> o = out
+    // kroma bilinear dengan setup vertikal per baris. Y hampir selalu resolusi penuh; kalau berkasnya
+    // memberi Y faktor lebih kecil dari kroma, Y diambil dari tetangga terdekat supaya tidak keluar bidang
+    angka64 yh = angka64(cp[1])
+    angka64 yv = angka64(cp[2])
+    penunjuk<angka8> yP = angka64(cp[6])
+    angka64 yPw = angka64(cp[7])
+    penunjuk<angka8> bP = angka64(cp[9 + 6])
+    angka64 bPw = angka64(cp[9 + 7])
+    angka64 bPh = angka64(cp[9 + 8])
+    penunjuk<angka8> rP = angka64(cp[18 + 6])
+    angka64 rPw = angka64(cp[18 + 7])
+    angka64 rPh = angka64(cp[18 + 8])
+    mengambang64 bRh = cp[9 + 1] / mengambang64(hmax)
+    mengambang64 bRv = cp[9 + 2] / mengambang64(vmax)
+    mengambang64 rRh = cp[18 + 1] / mengambang64(hmax)
+    mengambang64 rRv = cp[18 + 2] / mengambang64(vmax)
+    angka64 y = 0
+    selama y < tinggi {
+        mengambang64 bsy = (mengambang64(y) + 0.5) * bRv - 0.5
+        jika bsy < 0.0 maka bsy = 0.0 akhir
+        angka64 by0 = angka64(bsy)
+        angka64 by1 = by0 + 1
+        jika by1 >= bPh maka by1 = bPh - 1 akhir
+        jika by0 >= bPh maka by0 = bPh - 1 akhir
+        mengambang64 bwy = bsy - mengambang64(by0)
+        angka64 bRow0 = by0 * bPw
+        angka64 bRow1 = by1 * bPw
+        mengambang64 rsy = (mengambang64(y) + 0.5) * rRv - 0.5
+        jika rsy < 0.0 maka rsy = 0.0 akhir
+        angka64 ry0 = angka64(rsy)
+        angka64 ry1 = ry0 + 1
+        jika ry1 >= rPh maka ry1 = rPh - 1 akhir
+        jika ry0 >= rPh maka ry0 = rPh - 1 akhir
+        mengambang64 rwy = rsy - mengambang64(ry0)
+        angka64 rRow0 = ry0 * rPw
+        angka64 rRow1 = ry1 * rPw
+        angka64 yRow = (y * yv / vmax) * yPw
+        angka64 oRow = (y * lebar) * 3
+        angka64 x = 0
+        selama x < lebar {
+            angka64 yx = x
+            jika yh != hmax maka yx = x * yh / hmax akhir
+            mengambang64 YY = mengambang64(yP[yRow + yx])
+            mengambang64 bsx = (mengambang64(x) + 0.5) * bRh - 0.5
+            jika bsx < 0.0 maka bsx = 0.0 akhir
+            angka64 bx0 = angka64(bsx)
+            angka64 bx1 = bx0 + 1
+            jika bx1 >= bPw maka bx1 = bPw - 1 akhir
+            jika bx0 >= bPw maka bx0 = bPw - 1 akhir
+            mengambang64 bwx = bsx - mengambang64(bx0)
+            mengambang64 cb = (mengambang64(bP[bRow0 + bx0]) * (1.0 - bwx) + mengambang64(bP[bRow0 + bx1]) * bwx) * (1.0 - bwy) + (mengambang64(bP[bRow1 + bx0]) * (1.0 - bwx) + mengambang64(bP[bRow1 + bx1]) * bwx) * bwy - 128.0
+            mengambang64 rsx = (mengambang64(x) + 0.5) * rRh - 0.5
+            jika rsx < 0.0 maka rsx = 0.0 akhir
+            angka64 rx0 = angka64(rsx)
+            angka64 rx1 = rx0 + 1
+            jika rx1 >= rPw maka rx1 = rPw - 1 akhir
+            jika rx0 >= rPw maka rx0 = rPw - 1 akhir
+            mengambang64 rwx = rsx - mengambang64(rx0)
+            mengambang64 cr = (mengambang64(rP[rRow0 + rx0]) * (1.0 - rwx) + mengambang64(rP[rRow0 + rx1]) * rwx) * (1.0 - rwy) + (mengambang64(rP[rRow1 + rx0]) * (1.0 - rwx) + mengambang64(rP[rRow1 + rx1]) * rwx) * rwy - 128.0
+            mengambang64 rf = YY + 1.402 * cr
+            mengambang64 gf = YY - 0.344136 * cb - 0.714136 * cr
+            mengambang64 bf = YY + 1.772 * cb
+            angka64 oi = oRow + x * 3
+            jika rf >= 255.0 maka o[oi] = 255 selain jika rf <= 0.0 maka o[oi] = 0 selain o[oi] = angka64(rf + 0.5) akhir akhir
+            jika gf >= 255.0 maka o[oi + 1] = 255 selain jika gf <= 0.0 maka o[oi + 1] = 0 selain o[oi + 1] = angka64(gf + 0.5) akhir akhir
+            jika bf >= 255.0 maka o[oi + 2] = 255 selain jika bf <= 0.0 maka o[oi + 2] = 0 selain o[oi + 2] = angka64(bf + 0.5) akhir akhir
+            x += 1
+        }
+        y += 1
+    }
+    kembali 0
 }
 
 fungsi _jpgDhtStandar(huffAdr) {
@@ -2785,24 +3603,8 @@ fungsi _jpgDhtStandar(huffAdr) {
     tensorBebas(seg)
 }
 
-fungsi _gbDekodeJpeg(a, n, jalur) {
-    // bangun tabel prescale AAN (A[r]*A[c]/8) dan info, lalu panggil decoder mentah
-    milik cosT = tensorBuat([64])
-    larik A = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    angka u = 1
-    selama u < 8 {
-        A[u] = kosinus(u * PI() / 16.0) * 1.4142135623730951
-        u += 1
-    }
-    angka ri = 0
-    selama ri < 8 {
-        angka cj = 0
-        selama cj < 8 {
-            tensorTulis(cosT, ri * 8 + cj, A[ri] * A[cj] * 0.125)
-            cj += 1
-        }
-        ri += 1
-    }
+fungsi _gbDekodeJpeg(a, n, jalur, abu) {
+    // abu = 1: hanya terangnya, jadi gambar satu kanal
     milik info = tensorBuat([32])
     milik quant = tensorBuat([256])
     milik huff = tensorBuat([8 * 307])
@@ -2810,7 +3612,6 @@ fungsi _gbDekodeJpeg(a, n, jalur) {
     tensorTulis(info, 6, _tsInfo(quant, "jpg")[0])
     tensorTulis(info, 7, _tsInfo(huff, "jpg")[0])
     tensorTulis(info, 8, _tsInfo(comp, "jpg")[0])
-    tensorTulis(info, 9, _tsInfo(cosT, "jpg")[0])
     tensorTulis(info, 11, a)
     tensorTulis(info, 12, a + n)
     angka ia = _tsInfo(info, "jpg")[0]
@@ -2823,15 +3624,15 @@ fungsi _gbDekodeJpeg(a, n, jalur) {
         status = r
     }
     jika status == 0 - 2 maka
-        tensorBebas(cosT) tensorBebas(info) tensorBebas(quant) tensorBebas(huff) tensorBebas(comp)
+        tensorBebas(info) tensorBebas(quant) tensorBebas(huff) tensorBebas(comp)
         lempar("gambarBaca(): " + jalur + " JPEG progresif belum didukung (simpan ulang sebagai baseline)")
     akhir
     jika status == 0 - 3 maka
-        tensorBebas(cosT) tensorBebas(info) tensorBebas(quant) tensorBebas(huff) tensorBebas(comp)
+        tensorBebas(info) tensorBebas(quant) tensorBebas(huff) tensorBebas(comp)
         lempar("gambarBaca(): " + jalur + " jenis JPEG ini belum didukung (hanya 8 bit, abu-abu atau YCbCr, satu scan)")
     akhir
     jika status != 0 maka
-        tensorBebas(cosT) tensorBebas(info) tensorBebas(quant) tensorBebas(huff) tensorBebas(comp)
+        tensorBebas(info) tensorBebas(quant) tensorBebas(huff) tensorBebas(comp)
         lempar("gambarBaca(): " + jalur + " bukan JPEG baseline yang sah")
     akhir
     angka lebar = tensorAmbil(info, 0)
@@ -2839,6 +3640,10 @@ fungsi _gbDekodeJpeg(a, n, jalur) {
     angka nc = tensorAmbil(info, 2)
     // frame MJPEG dari webcam biasanya tidak membawa DHT: pakai tabel standar
     jika tensorAmbil(info, 14) == 0 maka _jpgDhtStandar(_tsInfo(huff, "jpg")[0]) akhir
+    jika abu == 1 maka
+        nc = 1
+        tensorTulis(info, 15, 1)
+    akhir
     milik g = gambarBuat(lebar, tinggi, nc)
     angka og = _gbInfo(g, "jpg")[0]
     mentah {
@@ -2847,7 +3652,7 @@ fungsi _gbDekodeJpeg(a, n, jalur) {
         angka64 r = _jpgDekode(iaa, ogg)
         status = r
     }
-    tensorBebas(cosT) tensorBebas(info) tensorBebas(quant) tensorBebas(huff) tensorBebas(comp)
+    tensorBebas(info) tensorBebas(quant) tensorBebas(huff) tensorBebas(comp)
     jika status != 0 maka
         tensorBebas(g)
         lempar("gambarBaca(): " + jalur + " terpotong atau datanya rusak")

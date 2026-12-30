@@ -364,15 +364,10 @@ fungsi _kmSatu(d, kanal) {
         angka n = _kmPanjang
         jika n > b[1] maka n = b[1] akhir
         coba {
-            g = _gbDekodeJpeg(b[0], n, "kamera MJPEG")
+            g = _gbDekodeJpeg(b[0], n, "kamera MJPEG", kanal % 3)
         } tangkap {
             g = kosong
         }
-        jika g != kosong dan kanal == 1 maka
-            milik abu = gambarAbu(g)
-            tensorBebas(g)
-            g = abu
-        akhir
     selain
         g = gambarBuat(d[1], d[2], kanal)
         _kmYuyvKeGambar(b[0], d[3], g)
